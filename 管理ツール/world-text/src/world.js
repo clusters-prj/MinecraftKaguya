@@ -15,7 +15,7 @@ const snbt = require('./snbt');
 const anvil = require('./anvil');
 const { pretty } = require('./pretty');
 const { chunkToText, chunkFromText, entitiesOnlyToText, entitiesToNbt } = require('./chunk');
-const { chunkInRange, regionInRange } = require('./range');
+const { chunkInRange, regionInRange, rangeFromMeta, specOf, inAll } = require('./range');
 
 const FORMAT = 1;
 const DIM_ID_RE = /^[a-z0-9_.-]+:[a-z0-9_./-]+$/;
@@ -205,6 +205,7 @@ function exportWorld(worldDir, textDir, opts = {}) {
     log(`  ${dim.id}: ${n} チャンク`);
   }
   const meta = { format: FORMAT, dataVersion, layout: found.layout, dimensions: dims.map((d) => d.id) };
+  if (opts.range) meta.range = specOf(opts.range);
   writeFile(marker, pretty(meta) + '\n');
   return stats;
 }
@@ -224,8 +225,11 @@ function readMeta(textDir) {
 const CHUNK_FILE_RE = /^c\.(-?\d+)\.(-?\d+)\.json$/;
 const REGION_DIR_RE = /^r\.(-?\d+)\.(-?\d+)$/;
 
-/** 1リージョン分のチャンクファイルを { cx, cz, file, text } の配列で返す（ファイル名と中身の整合性も検査） */
-function* iterTextRegions(dimTextDir) {
+/**
+ * 1リージョン分のチャンクファイルを { cx, cz, file, text } の配列で返す（ファイル名と中身の整合性も検査）。
+ * ranges（範囲の配列）を渡すと、そのどれかから外れたチャンクファイルがあればエラーにする。
+ */
+function* iterTextRegions(dimTextDir, ranges = []) {
   const base = path.join(dimTextDir, 'chunks');
   if (!hasDir(base)) return;
   for (const rname of fs.readdirSync(base).sort()) {
@@ -241,6 +245,7 @@ function* iterTextRegions(dimTextDir) {
       const cx = Number(cm[1]);
       const cz = Number(cm[2]);
       if ((cx >> 5) !== rx || (cz >> 5) !== rz) throw new Error(`${file}: 置き場所のリージョンと座標が一致しません`);
+      if (!inAll(ranges, cx, cz)) throw new Error(`${file}: 許可された範囲の外のチャンクです`);
       let text;
       try {
         text = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -260,7 +265,8 @@ function* iterTextRegions(dimTextDir) {
 
 function importWorld(textDir, worldDir, opts = {}) {
   const meta = readMeta(textDir);
-  if (meta.edition === 'bedrock') return bedrock().importBedrock(textDir, worldDir, opts);
+  if (meta.edition === 'bedrock') return bedrock().importBedrock(textDir, worldDir, opts, [rangeFromMeta(meta), opts.range]);
+  const ranges = [rangeFromMeta(meta), opts.range]; // world.json に記録された範囲と、指定された範囲の両方を守る
   const layout = opts.layout || meta.layout || 'dimensions';
   if (layout !== 'legacy' && layout !== 'dimensions') throw new Error('layoutは legacy か dimensions を指定してください');
   if (fs.existsSync(worldDir) && fs.readdirSync(worldDir).length > 0 && !opts.force) {
@@ -282,7 +288,7 @@ function importWorld(textDir, worldDir, opts = {}) {
   for (const id of meta.dimensions) {
     const out = dimensionPath(worldDir, id, layout);
     let n = 0;
-    for (const reg of iterTextRegions(textDimDir(textDir, id))) {
+    for (const reg of iterTextRegions(textDimDir(textDir, id), ranges)) {
       const terrain = [];
       const entities = [];
       for (const c of reg.chunks) {
@@ -330,12 +336,14 @@ function listSnbtFiles(dir) {
 // ---------------------------------------------------------------- 検証
 
 /** テキストフォルダだけを検査する（PRのチェック用）。問題の一覧を返す */
-function validateText(textDir) {
+function validateText(textDir, opts = {}) {
   const problems = [];
   let chunks = 0;
   let meta;
   try { meta = readMeta(textDir); } catch (e) { return { problems: [e.message], chunks }; }
-  if (meta.edition === 'bedrock') return bedrock().validateBedrock(textDir);
+  let ranges;
+  try { ranges = [rangeFromMeta(meta), opts.range]; } catch (e) { return { problems: [e.message], chunks }; }
+  if (meta.edition === 'bedrock') return bedrock().validateBedrock(textDir, ranges);
   try {
     snbt.parse(fs.readFileSync(path.join(textDir, 'level.snbt'), 'utf8'));
   } catch (e) { problems.push(`level.snbt: ${e.message}`); }
@@ -345,7 +353,7 @@ function validateText(textDir) {
   for (const id of meta.dimensions) {
     const dimDir = textDimDir(textDir, id);
     try {
-      for (const reg of iterTextRegions(dimDir)) {
+      for (const reg of iterTextRegions(dimDir, ranges)) {
         for (const c of reg.chunks) {
           chunks++;
           try { chunkFromText(c.text); } catch (e) { problems.push(`${c.file}: ${e.message}`); }

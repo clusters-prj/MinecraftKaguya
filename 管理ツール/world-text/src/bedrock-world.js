@@ -14,7 +14,7 @@ const { readDb, writeDb } = require('./leveldb');
 const bc = require('./bedrock-chunk');
 const { pretty } = require('./pretty');
 const w = require('./world');
-const { chunkInRange } = require('./range');
+const { chunkInRange, specOf } = require('./range');
 
 const FILES = ['levelname.txt', 'world_behavior_packs.json', 'world_resource_packs.json'];
 const log = (...a) => console.log(...a);
@@ -179,6 +179,7 @@ function exportBedrock(worldDir, textDir, opts = {}) {
     levelDat: { storageVersion: level.storageVersion, rootName: level.rootName },
     dimensions: Object.keys(stats),
   };
+  if (opts.range) meta.range = specOf(opts.range);
   w.writeFile(marker, pretty(meta) + '\n');
   return stats;
 }
@@ -215,12 +216,12 @@ function dedupe(entries, onConflict) {
 }
 
 /** テキストフォルダ → LevelDBに入れるエントリ。チャンクの変換エラーはファイル名つきで投げる */
-function buildEntries(textDir, meta) {
+function buildEntries(textDir, meta, ranges = []) {
   const entries = [];
   let chunks = 0;
   for (const id of meta.dimensions) {
     const dim = dimNumber(id);
-    for (const reg of w.iterTextRegions(w.textDimDir(textDir, id))) {
+    for (const reg of w.iterTextRegions(w.textDimDir(textDir, id), ranges)) {
       for (const c of reg.chunks) {
         try { entries.push(...bc.chunkFromText(c.text, dim)); } catch (e) { throw new Error(`${c.file}: ${e.message}`); }
         chunks++;
@@ -231,14 +232,14 @@ function buildEntries(textDir, meta) {
   return { entries: dedupe(entries, (key) => { throw new Error('同じLevelDBキーが、違う内容で重複しています: ' + key.toString('latin1').replace(/[^ -~]/g, '?')); }), chunks };
 }
 
-function importBedrock(textDir, worldDir, opts = {}) {
+function importBedrock(textDir, worldDir, opts = {}, ranges = []) {
   const meta = w.readMeta(textDir);
   if (fs.existsSync(worldDir) && fs.readdirSync(worldDir).length > 0 && !opts.force) {
     throw new Error(`出力先が空ではありません。上書きするなら --force を付けてください: ${worldDir}`);
   }
   const lv = meta.levelDat || {};
   if (!Number.isInteger(lv.storageVersion)) throw new Error('world.json に levelDat.storageVersion がありません');
-  const { entries, chunks } = buildEntries(textDir, meta);
+  const { entries, chunks } = buildEntries(textDir, meta, ranges);
   fs.mkdirSync(worldDir, { recursive: true });
 
   const level = snbt.parse(fs.readFileSync(path.join(textDir, 'level.snbt'), 'utf8'));
@@ -262,7 +263,7 @@ function importBedrock(textDir, worldDir, opts = {}) {
 
 // ---------------------------------------------------------------- 検査
 
-function validateBedrock(textDir) {
+function validateBedrock(textDir, ranges = []) {
   const problems = [];
   let chunks = 0;
   let meta;
@@ -280,7 +281,7 @@ function validateBedrock(textDir) {
     let dim;
     try { dim = dimNumber(id); } catch (e) { problems.push(e.message); continue; }
     try {
-      for (const reg of w.iterTextRegions(w.textDimDir(textDir, id))) {
+      for (const reg of w.iterTextRegions(w.textDimDir(textDir, id), ranges)) {
         for (const c of reg.chunks) {
           chunks++;
           try { for (const e of bc.chunkFromText(c.text, dim)) note(e, c.file); } catch (e) { problems.push(`${c.file}: ${e.message}`); }

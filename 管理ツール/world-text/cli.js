@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 'use strict';
 const { exportWorld, importWorld, validateText, verify } = require('./src/world');
-const { buildRange, describe } = require('./src/range');
+const { buildRange, describe, rangeFromMeta } = require('./src/range');
+const fs = require('fs');
+const path = require('path');
 
 const USAGE = `world-text — Minecraft(Java版・Bedrock版)のワールド ⇔ テキスト変換ツール
 版はワールドフォルダから自動判定します（db/CURRENT があればBedrock）。
@@ -22,11 +24,13 @@ to-text のオプション:
   --force            出力先が空でなくても書き込む
 
 to-world のオプション:
+  --x / --z                     指定した範囲の外のチャンクがテキストにあればエラーにする（world.json に記録された範囲は常に守る）
   --layout <legacy|dimensions>  ワールドフォルダの配置（Java版）。省略時は world.json の記録に従う
   --no-compress                 LevelDBを無圧縮で書く（Bedrock版）。既定は実機と同じraw deflate
   --force                       出力先が空でなくても書き込む
 
 validate: テキストが壊れていないか検査します（ワールドは不要。PRのチェック用）。
+          --x / --z を付けると、その範囲の外のチャンクがあればエラーにします。world.json に range があれば、それも守ります。
 verify:   ワールドの内容とテキストが一致するか確認します。to-text で付けたのと同じオプション
           （--dimension / --x / --z / --no-data / --keep-player）を付けてください。違うと差分として報告されます。`;
 
@@ -51,6 +55,13 @@ function parseArgs(argv) {
   return { pos, opts };
 }
 
+/** 出力先の world.json にある range を範囲オブジェクトで返す。無い・読めないときは null */
+function readRecordedRange(dir) {
+  try {
+    return rangeFromMeta(JSON.parse(fs.readFileSync(path.join(dir, 'world.json'), 'utf8'))) || null;
+  } catch { return null; }
+}
+
 function main() {
   const { pos, opts } = parseArgs(process.argv.slice(2));
   if (opts.x === undefined && process.argv.includes('--x')) throw new Error('--x に範囲を指定してください');
@@ -65,6 +76,14 @@ function main() {
     case 'to-text': {
       need(2);
       console.log(`ワールド → テキスト: ${a} → ${b}`);
+      // 範囲を指定しなかったときは、出力先の world.json に記録された範囲を使う（誤って範囲外を混ぜないため）
+      if (!opts.range) {
+        const recorded = readRecordedRange(b);
+        if (recorded) {
+          opts.range = recorded;
+          console.log(`  出力先の world.json に記録された範囲を使います: ${describe(opts.range)}`);
+        }
+      }
       if (opts.range) console.log(`  範囲: ${describe(opts.range)}（範囲にかかるチャンクは丸ごと含む）`);
       const stats = exportWorld(a, b, opts);
       console.log(`完了 (${Object.values(stats).reduce((x, y) => x + y, 0)} チャンク)`);
@@ -79,7 +98,7 @@ function main() {
     }
     case 'validate': {
       need(1);
-      const { problems, chunks } = validateText(a);
+      const { problems, chunks } = validateText(a, opts);
       if (problems.length) {
         problems.forEach((p) => console.error('NG: ' + p));
         console.error(`${problems.length} 件の問題があります`);

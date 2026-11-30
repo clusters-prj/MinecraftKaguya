@@ -33,6 +33,19 @@ function regionInRange(r, rx, rz) {
   return !r || (overlaps(rx * 512, rx * 512 + 511, r.minX, r.maxX) && overlaps(rz * 512, rz * 512 + 511, r.minZ, r.maxZ));
 }
 
+/** 範囲オブジェクトを world.json に記録する形（{ x: "-1000..1000", z: "..500" }。無制限の側は空）にする */
+const specOf = (r) => ({ x: `${r.minX ?? ''}..${r.maxX ?? ''}`, z: `${r.minZ ?? ''}..${r.maxZ ?? ''}` });
+
+/** world.json に記録された範囲（{ x: "-1000..1000", z: ... }）を範囲オブジェクトにする。無ければ undefined */
+function rangeFromMeta(meta) {
+  if (!meta || meta.range === undefined) return undefined;
+  if (typeof meta.range !== 'object' || meta.range === null) throw new Error('world.json の range は { x, z } の形にしてください');
+  return buildRange({ x: meta.range.x, z: meta.range.z });
+}
+
+/** 範囲の配列（undefined は無視）のすべてに入っているか */
+const inAll = (ranges, cx, cz) => ranges.every((r) => !r || chunkInRange(r, cx, cz));
+
 const describe = (r) => (r ? `X ${r.minX ?? '−∞'}〜${r.maxX ?? '∞'}, Z ${r.minZ ?? '−∞'}〜${r.maxZ ?? '∞'}` : '制限なし');
 
-module.exports = { parseSpan, buildRange, chunkInRange, regionInRange, describe };
+module.exports = { parseSpan, buildRange, chunkInRange, regionInRange, rangeFromMeta, specOf, inAll, describe };
