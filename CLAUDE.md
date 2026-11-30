@@ -22,7 +22,7 @@ mvn clean verify
 
 - `verify` フェーズで SpotBugs（effort=Max, threshold=Low）と Checkstyle（google_checks）が走る。どちらも `failOnError=false` なので**ビルドは通っても指摘は出る**。CI（`java-ci.yml`）はこのログを High/Medium/Low に分類して Discord へ送るため、`mvn clean verify` の出力は常に確認すること。
 - 単一モジュールだけビルドする場合はルートから `mvn -pl 経済システム/プラグイン/FJEconomy -am clean package`。
-- **テストコードは存在しない**（`src/test` なし）。動作確認は実サーバーでのコマンド実行と DB の直接確認で行う運用。
+- **Java 側のテストコードは存在しない**（`src/test` なし。例外は `管理ツール/world-text` の Node.js テスト）。動作確認は実サーバーでのコマンド実行と DB の直接確認で行う運用。
 - Java バージョンが揃っていない: 親 pom とルート CI は 25、BGMPlayer は 21、FJEconomy は compiler-plugin で 17 を明示。モジュールの pom を勝手に揃えないこと（意図的な設定）。
 
 Web 側（`経済システム/Web/fjew`）:
@@ -97,6 +97,10 @@ MariaDB（`10.2.1.27` / DB 名 `fjeconomy`）を複数の Minecraft サーバー
 ### 依存の shade と relocation
 
 FJEconomy / WebRegionAutomator は HikariCP・JDBC ドライバ・SLF4J を `com.clustersprj.fjeconomy.libs.*` へ relocate して shade する。サーバー上の他プラグインとのクラス衝突を防ぐための必須設定なので、relocation を外したり依存を `provided` に変えたりしないこと。
+
+### 管理ツール/world-text（ワールド ⇔ テキスト変換）
+
+Java 版ワールド（region/*.mca + level.dat）を、Git の差分で読めるテキスト（チャンク 1 つ = JSON 1 ファイル、パレット＋RLE、ブロックエンティティ・エンティティは SNBT）と相互変換する、外部依存なしの Node.js CLI。サーバー運営終了後も、テキストを PR で編集してワールドへ復元できるようにするためのもの。使い方・形式・保存しないもの（光量・Heightmaps・POI・playerdata）は `管理ツール/world-text/README.md`。テストは `cd 管理ツール/world-text && npm test`（このリポジトリで唯一テストがあるモジュール）。1.18 以降のみ対応。本番ワールドでの確認は未了なので、コピーで `to-text` → `verify` → `to-world` を試してから使うこと。
 
 ### その他のモジュール
 
