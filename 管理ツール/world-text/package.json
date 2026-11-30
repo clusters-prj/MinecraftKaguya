@@ -1,0 +1,12 @@
+{
+  "name": "world-text",
+  "version": "0.1.0",
+  "description": "Minecraft(Java版)のワールドを、Gitで差分が読めるテキスト形式と相互変換するCLI",
+  "license": "UNLICENSED",
+  "private": true,
+  "bin": { "world-text": "cli.js" },
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}
