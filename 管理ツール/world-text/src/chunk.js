@@ -298,4 +298,4 @@ function entitiesToNbt(e) {
   ]);
 }
 
-module.exports = { chunkToText, chunkFromText, entitiesOnlyToText, entitiesToNbt, MIN_DATA_VERSION };
+module.exports = { chunkToText, chunkFromText, entitiesOnlyToText, entitiesToNbt, MIN_DATA_VERSION, canonicalize, paletteToObject, paletteFromObject };

@@ -2,7 +2,8 @@
 'use strict';
 const { exportWorld, importWorld, validateText, verify } = require('./src/world');
 
-const USAGE = `world-text — Minecraft(Java版)のワールド ⇔ テキスト変換ツール
+const USAGE = `world-text — Minecraft(Java版・Bedrock版)のワールド ⇔ テキスト変換ツール
+版はワールドフォルダから自動判定します（db/CURRENT があればBedrock）。
 
 使い方:
   node cli.js to-text  <ワールドフォルダ> <出力テキストフォルダ> [オプション]
@@ -13,12 +14,13 @@ const USAGE = `world-text — Minecraft(Java版)のワールド ⇔ テキスト
 to-text のオプション:
   --dimension <id>   このディメンションだけ変換する (例: minecraft:overworld)。複数回指定可
   --no-entities      エンティティ(entities/)を含めない
-  --no-data          data/ 以下(マップ・スコアボード等)を含めない
-  --keep-player      level.dat内のPlayerデータを残す（既定では個人情報のため削除）
+  --no-data          data/ 以下(Java: マップ・スコアボード等)、またはBedrockのマップ(map_*)を含めない
+  --keep-player      プレイヤーデータを残す（Java: level.dat内のPlayer、Bedrock: ~local_playerとplayer_*）。既定では個人情報のため除く
   --force            出力先が空でなくても書き込む
 
 to-world のオプション:
-  --layout <legacy|dimensions>  ワールドフォルダの配置。省略時は world.json の記録に従う
+  --layout <legacy|dimensions>  ワールドフォルダの配置（Java版）。省略時は world.json の記録に従う
+  --no-compress                 LevelDBを無圧縮で書く（Bedrock版）。既定は実機と同じraw deflate
   --force                       出力先が空でなくても書き込む
 
 validate: テキストが壊れていないか検査します（ワールドは不要。PRのチェック用）。
@@ -34,6 +36,7 @@ function parseArgs(argv) {
     else if (a === '--no-entities') opts.entities = false;
     else if (a === '--no-data') opts.data = false;
     else if (a === '--keep-player') opts.keepPlayer = true;
+    else if (a === '--no-compress') opts.compress = false;
     else if (a === '--force') opts.force = true;
     else if (a === '-h' || a === '--help') opts.help = true;
     else if (a.startsWith('--')) throw new Error('不明なオプション: ' + a);

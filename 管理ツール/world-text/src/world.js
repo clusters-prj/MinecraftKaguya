@@ -19,6 +19,8 @@ const { chunkToText, chunkFromText, entitiesOnlyToText, entitiesToNbt } = requir
 const FORMAT = 1;
 const DIM_ID_RE = /^[a-z0-9_.-]+:[a-z0-9_./-]+$/;
 const log = (...a) => console.log(...a);
+// Bedrock対応モジュールは world.js を使うため、循環を避けて使う時に読み込む
+const bedrock = () => require('./bedrock-world');
 
 // ---------------------------------------------------------------- ディメンション
 
@@ -157,6 +159,7 @@ function listDatFiles(dir) {
 // ---------------------------------------------------------------- エクスポート
 
 function exportWorld(worldDir, textDir, opts = {}) {
+  if (bedrock().isBedrockDir(worldDir)) return bedrock().exportBedrock(worldDir, textDir, opts);
   const found = findDimensions(worldDir);
   let dims = found.dims;
   if (opts.dimensions && opts.dimensions.length) {
@@ -253,6 +256,7 @@ function* iterTextRegions(dimTextDir) {
 
 function importWorld(textDir, worldDir, opts = {}) {
   const meta = readMeta(textDir);
+  if (meta.edition === 'bedrock') return bedrock().importBedrock(textDir, worldDir, opts);
   const layout = opts.layout || meta.layout || 'dimensions';
   if (layout !== 'legacy' && layout !== 'dimensions') throw new Error('layoutは legacy か dimensions を指定してください');
   if (fs.existsSync(worldDir) && fs.readdirSync(worldDir).length > 0 && !opts.force) {
@@ -327,6 +331,7 @@ function validateText(textDir) {
   let chunks = 0;
   let meta;
   try { meta = readMeta(textDir); } catch (e) { return { problems: [e.message], chunks }; }
+  if (meta.edition === 'bedrock') return bedrock().validateBedrock(textDir);
   try {
     snbt.parse(fs.readFileSync(path.join(textDir, 'level.snbt'), 'utf8'));
   } catch (e) { problems.push(`level.snbt: ${e.message}`); }
@@ -350,6 +355,10 @@ function validateText(textDir) {
 /** ワールドとテキストの内容が一致するか確認する（ワールド側から再生成して比較） */
 function verify(worldDir, textDir, opts = {}) {
   const meta = readMeta(textDir);
+  if (meta.edition === 'bedrock' || bedrock().isBedrockDir(worldDir)) {
+    if (meta.edition !== 'bedrock' || !bedrock().isBedrockDir(worldDir)) throw new Error('ワールドとテキストの版(Java/Bedrock)が違います');
+    return bedrock().verifyBedrock(worldDir, textDir, opts);
+  }
   const { dims } = findDimensions(worldDir);
   const diffs = [];
   const seenIds = new Set();
@@ -382,4 +391,4 @@ function verify(worldDir, textDir, opts = {}) {
   return diffs;
 }
 
-module.exports = { exportWorld, importWorld, validateText, verify, findDimensions, dimensionPath, FORMAT };
+module.exports = { exportWorld, importWorld, validateText, verify, findDimensions, dimensionPath, FORMAT, readMeta, iterTextRegions, textDimDir, chunkRel, writeFile };

@@ -1,11 +1,14 @@
 # world-text
 
-Minecraft（Java版）のワールドを、**Git の差分で読めるテキスト**と相互変換する CLI です。
+Minecraft（Java版・統合版 Bedrock版）のワールドを、**Git の差分で読めるテキスト**と相互変換する CLI です。
 サーバーを止めたあとも、リポジトリ上のテキストを PR で編集 → マージ後にワールドへ復元、という流れを可能にするためのツールです。
 
 - Node.js 18 以上。**外部ライブラリ不要**（`npm install` は要りません）。
-- 対応: Java 版 1.18 以降（`DataVersion` 2825 以上）。Paper のワールドフォルダがそのまま使えます。
-- 未対応: 1.17 以前のチャンク形式、Bedrock（.mcworld）、LZ4 圧縮のリージョン。
+- 対応: **Java 版** 1.18 以降（`DataVersion` 2825 以上。Paper のワールドフォルダがそのまま使えます）と、
+  **統合版（Bedrock 版）** のワールド（サブチャンク形式 v1 / v8 / v9。詳しくは「統合版（Bedrock 版）」の節）。
+  どちらの版かはワールドフォルダから自動判定します（`db/CURRENT` があれば統合版）。
+- 未対応: Java 版 1.17 以前のチャンク形式、LZ4 圧縮のリージョン、**Java ⇔ 統合版のワールド変換**（ブロック名や状態の対応表が要るため）。
+- `.mcworld` は zip なので、展開したフォルダ（`level.dat` と `db/` があるもの）を指定してください。
 
 ## 使い方
 
@@ -27,9 +30,10 @@ node 管理ツール/world-text/cli.js verify <ワールドフォルダ> <テキ
 |---|---|---|
 | `--dimension <id>` | to-text / verify | そのディメンションだけ処理（例 `minecraft:overworld`）。複数指定可 |
 | `--no-entities` | to-text | エンティティ（`entities/`）を含めない |
-| `--no-data` | to-text | `data/` 以下（マップ・スコアボード等）を含めない |
-| `--keep-player` | to-text | `level.dat` の `Player` を残す（既定は個人情報なので削除） |
-| `--layout legacy\|dimensions` | to-world | ワールドフォルダの配置。省略時は `world.json` の記録どおり |
+| `--no-data` | to-text | Java 版は `data/` 以下（マップ・スコアボード等）、統合版はマップ（`map_*`）を含めない |
+| `--keep-player` | to-text | プレイヤーデータを残す（Java 版は `level.dat` の `Player`、統合版は `~local_player` と `player_*`）。既定は個人情報なので除く |
+| `--layout legacy\|dimensions` | to-world | ワールドフォルダの配置（Java 版）。省略時は `world.json` の記録どおり |
+| `--no-compress` | to-world | LevelDB を無圧縮で書く（統合版）。既定は実機と同じ raw deflate |
 | `--force` | to-text / to-world | 空でない出力先にも書く |
 
 `to-text` は出力先の `world.json` / `level.snbt` / `data/` / `dimensions/` を作り直します（`world.json` のない空でないフォルダには、`--force` なしでは書きません）。出力は決定的なので、ワールドが変わっていなければ差分は出ません。
@@ -102,9 +106,85 @@ node 管理ツール/world-text/cli.js verify <ワールドフォルダ> <テキ
 **POI（`poi/`）と `playerdata/` は含みません。** POI は村人の職業ブロックなどの記録で、無くてもゲームは動きますが、
 村人が職場や寝床を探し直すことがあります。プレイヤーデータは個人情報のため意図的に外しています。
 
+## 統合版（Bedrock 版）
+
+`to-text` に統合版のワールドフォルダを渡すと、Java 版と同じ骨格のテキストになります。`to-world` / `validate` / `verify` は
+`world.json` の `"edition": "bedrock"` を見て自動で統合版として動きます。
+
+```
+<テキストフォルダ>/
+  world.json        edition・level.dat のヘッダ情報(levelDat)・ディメンション一覧
+  level.snbt        level.dat（8バイトのヘッダを除いたNBT）をSNBTにしたもの
+  files/            levelname.txt、world_behavior_packs.json、world_resource_packs.json（そのままコピー）
+  misc/*.json       チャンクに属さないLevelDBのキー（マップ・スコアボード・ポータル等）。1キー=1ファイル
+  dimensions/<名前空間>/<名前>/chunks/r.<rx>.<rz>/c.<cx>.<cz>.json
+```
+
+ディメンションは `minecraft:overworld` / `minecraft:the_nether` / `minecraft:the_end`、それ以外は `bedrock:dimension_<番号>` です。
+
+チャンクのファイルは Java 版とほぼ同じ見た目です。
+
+```json
+{
+  "chunk": [0, 0],
+  "chunkVersion": 42,
+  "finalized": 2,
+  "sections": [
+    {
+      "y": 0,
+      "format": 9,
+      "storages": [
+        {
+          "palette": {
+            "0": "minecraft:air@18168865",
+            "1": "minecraft:deepslate[pillar_axis=\"y\"]@18168865"
+          },
+          "layers": ["1*256", "0 1*255", "..."]
+        }
+      ]
+    }
+  ],
+  "biomes": { "heightmap": "170*14 292 ...", "storages": [{ "palette": { "0": "24" } }, "same", "..."] },
+  "blockEntities": [{ "pos": [3, 18, 0], "nbt": "{Active:1b,id:\"Conduit\"}" }],
+  "entities": [{ "id": "0000000b00000004", "nbt": "{...}" }],
+  "extra": { "63": "0d04b7489a446af0" }
+}
+```
+
+- **`sections[].storages`**: 1 つ目がブロック、2 つ目（あれば）が水没状態などの層です。`layers` の読み方は Java 版と同じです
+  （高さ y=0〜15 の 16 行、各行は `z*16 + x` の 256 マスを RLE にしたもの）。同じブロックだけのときは `layers` がありません。
+- **パレットの書式**: `名前[状態=値,…]@ブロックのバージョン`。値は `true`/`false`、整数、`"文字列"` のいずれか。
+  この形に収まらないものは、完全な SNBT `{name:…,states:…}` で書かれます（情報は落ちません）。
+- **`biomes`**: `heightmap` は 256 個の高さ（RLE）、`storages` は下のセクションから順のバイオーム（IDは数値のまま）。
+  `"same"` は「1 つ下と同じ」です。
+- **`entities`**: 実機では別のキー（`digp…` と `actorprefix…`）に入っているものを、チャンクごとにまとめています。
+  `id` はキーに使われる 8 バイト（16 進数）で、`UniqueID` とは別物なので書き換えないでください。複数のチャンクが同じエンティティを
+  参照することがあり、その場合は同じ内容を両方のファイルに持ちます（内容が食い違うと `validate` がエラーにします）。
+- **`extra`**: 意味を解釈しない値で、キーはチャンクのタグ番号、値は 16 進数のバイト列です。そのまま書き戻します。
+- **`misc/`**: NBT として読める値は SNBT、そうでないものは base64 で持ちます。マップ（`map_*`）は 1 枚あたり数十 KB と大きいので、
+  容量が気になる場合は `--no-data` で除外できます。
+
+### 統合版でも保存しないもの
+
+- ブロックのパレットの並び順や、`bits` の取り方は**正規化**されます（意味は同じで、バイト列は元と一致しないことがあります）。
+- `world_icon.jpeg`、`level.dat_old`、LevelDB のログ・古い世代のファイルは含みません。復元すると `db/` は新しく作り直され、
+  初回に開いたときにゲームが整理します。
+- **プレイヤーデータは既定で除外**します（`~local_player` と `player_*`）。
+
+### 検証状況（統合版）
+
+- **実機のワールドで確認済み**: 実際の Bedrock サーバーが保存したワールド（約 6,800 チャンク、サブチャンク約 6 万個、エンティティ、マップ）を
+  `to-text` → `validate` → `to-world` → `verify` し、一致することを確認しています。
+- 実機のワールドに含まれていたサブチャンクは形式 v9 だけです。v1 / v8 は仕様に基づく実装で、合成データのテストでのみ確認しています。
+- **LevelDB の書き込みは、実機が書いたファイルと突き合わせて確認**しています。実機の `.ldb` のブロック 364 個を展開して
+  このツールのビルダーで組み直すとすべてバイト一致し、CRC と MANIFEST のレコードもすべて一致しました。
+- **未確認**: 復元したワールドを **実際の Bedrock（ゲーム／専用サーバー）で開く**ところまでは確認できていません。
+  標準の LevelDB での読み出し確認も、環境の都合でできていません。必ず**コピーしたワールドで**開けることを確かめてください。
+  `--no-compress` は、標準のLevelDBでも読める無圧縮ブロックで書くので、開けないときの切り分けに使えます。
+
 ## 注意
 
-- 実サーバー（Paper）の本番ワールドでの確認はまだです。必ず**コピーしたワールドで**
+- **Java 版**: 実サーバー（Paper）の本番ワールドでの確認はまだです。必ず**コピーしたワールドで**
   `to-text` → `verify` → `to-world` を試してから運用してください。
   確認済みなのは、1.18.2 / 1.19.4 / 1.20.6 / 1.21.1 の実チャンクデータと、合成ワールドによる往復一致です。
 - 新しいバージョンのワールド配置（`dimensions/<名前空間>/<名前>/region`）にも対応していますが、実物での確認は未了です。
