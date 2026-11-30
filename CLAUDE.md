@@ -100,7 +100,7 @@ FJEconomy / WebRegionAutomator は HikariCP・JDBC ドライバ・SLF4J を `com
 
 ### 管理ツール/world-text（ワールド ⇔ テキスト変換）
 
-Java 版ワールド（region/*.mca + level.dat）を、Git の差分で読めるテキスト（チャンク 1 つ = JSON 1 ファイル、パレット＋RLE、ブロックエンティティ・エンティティは SNBT）と相互変換する、外部依存なしの Node.js CLI。サーバー運営終了後も、テキストを PR で編集してワールドへ復元できるようにするためのもの。使い方・形式・保存しないもの（光量・Heightmaps・POI・playerdata）は `管理ツール/world-text/README.md`。テストは `cd 管理ツール/world-text && npm test`（このリポジトリで唯一テストがあるモジュール）。1.18 以降のみ対応。本番ワールドでの確認は未了なので、コピーで `to-text` → `verify` → `to-world` を試してから使うこと。
+Java 版ワールド（region/*.mca + level.dat）と統合版（Bedrock）ワールド（LevelDB の `db/`）を、Git の差分で読めるテキスト（チャンク 1 つ = JSON 1 ファイル、パレット＋RLE、ブロックエンティティ・エンティティは SNBT）と相互変換する、外部依存なしの Node.js CLI。サーバー運営終了後も、テキストを PR で編集してワールドへ復元できるようにするためのもの。使い方・形式・保存しないもの（光量・Heightmaps・POI・playerdata）は `管理ツール/world-text/README.md`。テストは `cd 管理ツール/world-text && npm test`（このリポジトリで唯一テストがあるモジュール）。Java 版は 1.18 以降のみ対応。統合版は `src/leveldb.js`（LevelDB の読み書き）と `src/bedrock-*.js`、ワールド版の判定は `db/CURRENT` の有無で自動。Java ⇔ 統合版の変換は対象外。本番ワールドでの確認は未了で、統合版は復元物を実際の Bedrock で開くところまで未確認なので、コピーで `to-text` → `verify` → `to-world` を試してから使うこと。
 
 ### その他のモジュール
 
