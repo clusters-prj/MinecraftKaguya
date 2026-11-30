@@ -14,6 +14,7 @@ const { readDb, writeDb } = require('./leveldb');
 const bc = require('./bedrock-chunk');
 const { pretty } = require('./pretty');
 const w = require('./world');
+const { chunkInRange } = require('./range');
 
 const FILES = ['levelname.txt', 'world_behavior_packs.json', 'world_resource_packs.json'];
 const log = (...a) => console.log(...a);
@@ -117,6 +118,7 @@ function collect(worldDir, opts) {
   const g = bc.groupEntries(entries);
   const chunks = [];
   for (const c of g.chunks.values()) {
+    if (!chunkInRange(opts.range, c.x, c.z)) continue;
     let text;
     try { text = bc.chunkToText(c, g.actors); } catch (e) { throw new Error(`${dimId(c.dim)} チャンク(${c.x},${c.z}): ${e.message}`); }
     chunks.push({ dim: c.dim, cx: c.x, cz: c.z, text });

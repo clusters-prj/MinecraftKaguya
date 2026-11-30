@@ -335,3 +335,66 @@ test('bedrock: validate が壊れた入力を検出する', () => {
   fs.writeFileSync(f2, JSON.stringify(o2));
   assert.match(validateText(path.join(dir2, 'text')).problems.join('\n'), /違う内容で重複/);
 });
+
+// ---------------------------------------------------------------- 範囲指定
+
+const { buildRange, chunkInRange, regionInRange, parseSpan } = require('../src/range');
+
+test('range: 範囲の解釈・チャンクとリージョンの判定', () => {
+  assert.deepStrictEqual(parseSpan('-1000..1000', 'X'), [-1000, 1000]);
+  assert.deepStrictEqual(parseSpan('..1000', 'X'), [null, 1000]);
+  assert.deepStrictEqual(parseSpan('-5,5', 'X'), [-5, 5]);
+  assert.throws(() => parseSpan('5..1', 'X'), /最小 <= 最大/);
+  assert.throws(() => parseSpan('abc', 'X'), /形で指定/);
+  assert.strictEqual(buildRange({}), undefined);
+  assert.strictEqual(buildRange({ x: '..' }), undefined);
+  const r = buildRange({ x: '-1000..1000', z: '-1000..1000' });
+  // チャンクcxは [16cx, 16cx+15]。範囲にかかれば含む（両端を含む）
+  assert.ok(chunkInRange(r, 62, 0));    // 992..1007 は 1000 にかかる
+  assert.ok(!chunkInRange(r, 63, 0));   // 1008.. は外
+  assert.ok(chunkInRange(r, -63, 0));   // -1008..-993 は -1000 にかかる
+  assert.ok(!chunkInRange(r, -64, 0));  // -1024..-1009 は外
+  assert.ok(chunkInRange(buildRange({ x: '0..0' }), 0, 99) && !chunkInRange(buildRange({ x: '0..0' }), 1, 0));
+  assert.ok(regionInRange(r, 1, 1) && !regionInRange(r, 2, 0)); // r.1 = 512..1023、r.2 = 1024..
+  assert.ok(chunkInRange(undefined, 123456, -7));
+});
+
+test('range(Java): 範囲外のチャンクとそのエンティティは出力されない。verifyも同じ範囲で一致する', () => {
+  const { buildWorld } = require('./helpers');
+  const dir = tmp();
+  buildWorld(path.join(dir, 'world'));
+  const range = buildRange({ x: '0..20', z: '0..20' }); // チャンクx=0,1 / z=0 にかかる
+  quiet(() => exportWorld(path.join(dir, 'world'), path.join(dir, 'text'), { range }));
+  const list = (d) => fs.readdirSync(path.join(dir, 'text/dimensions/minecraft', d, 'chunks/r.0.0')).sort();
+  assert.deepStrictEqual(list('overworld'), ['c.0.0.json', 'c.1.0.json']); // (-1,0)(31,31)(2,2のエンティティのみ)は外
+  assert.ok(!fs.existsSync(path.join(dir, 'text/dimensions/minecraft/overworld/chunks/r.-1.0')));
+  assert.deepStrictEqual(list('the_nether'), ['c.0.0.json']);
+  const c00 = JSON.parse(fs.readFileSync(path.join(dir, 'text/dimensions/minecraft/overworld/chunks/r.0.0/c.0.0.json'), 'utf8'));
+  assert.strictEqual(c00.entities.length, 1);
+  assert.deepStrictEqual(verify(path.join(dir, 'world'), path.join(dir, 'text'), { range }), []);
+  assert.ok(verify(path.join(dir, 'world'), path.join(dir, 'text')).length > 0, '範囲なしで照合すると差分が出るはず');
+  assert.deepStrictEqual(validateText(path.join(dir, 'text')).problems, []);
+  // 範囲を片側だけ指定: z が 32 以上のチャンクだけ
+  quiet(() => exportWorld(path.join(dir, 'world'), path.join(dir, 'text2'), { range: buildRange({ z: '480..' }) }));
+  assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'text2/dimensions/minecraft/overworld/chunks')).sort(), ['r.0.0']);
+  assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'text2/dimensions/minecraft/overworld/chunks/r.0.0')), ['c.31.31.json']);
+});
+
+test('range(Bedrock): 範囲外のチャンクは出力されず、misc は残る。verifyも同じ範囲で一致する', () => {
+  const dir = tmp();
+  buildBedrockWorld(path.join(dir, 'world'));
+  const range = buildRange({ x: '0..20', z: '0..20' });
+  quiet(() => exportWorld(path.join(dir, 'world'), path.join(dir, 'text'), { range }));
+  const meta = JSON.parse(fs.readFileSync(path.join(dir, 'text/world.json'), 'utf8'));
+  assert.deepStrictEqual(meta.dimensions, ['minecraft:overworld']); // ネザーの(3,3)は範囲外
+  assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'text/dimensions/minecraft/overworld/chunks/r.0.0')).sort(), ['c.0.0.json', 'c.1.0.json']);
+  assert.ok(fs.existsSync(path.join(dir, 'text/misc/map_-123.json')));
+  assert.deepStrictEqual(verify(path.join(dir, 'world'), path.join(dir, 'text'), { range }), []);
+  assert.ok(verify(path.join(dir, 'world'), path.join(dir, 'text')).length > 0);
+  assert.deepStrictEqual(validateText(path.join(dir, 'text')).problems, []);
+  // 復元できる（範囲内のチャンクだけを持つワールドになる）
+  quiet(() => importWorld(path.join(dir, 'text'), path.join(dir, 'restored')));
+  const keys = L.readDb(path.join(dir, 'restored/db')).map((e) => e.key.toString('hex'));
+  assert.ok(keys.includes(ckey(0, 0, 54).toString('hex')) && keys.includes(ckey(1, 0, 54).toString('hex')));
+  assert.ok(!keys.includes(ckey(3, 3, 54, undefined, 1).toString('hex')));
+});
