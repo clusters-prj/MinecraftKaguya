@@ -398,3 +398,43 @@ test('range(Bedrock): 範囲外のチャンクは出力されず、misc は残�
   assert.ok(keys.includes(ckey(0, 0, 54).toString('hex')) && keys.includes(ckey(1, 0, 54).toString('hex')));
   assert.ok(!keys.includes(ckey(3, 3, 54, undefined, 1).toString('hex')));
 });
+
+// ---------------------------------------------------------------- 範囲の記録と強制
+
+test('range: world.json に範囲が記録され、validate/to-world が範囲外のチャンクを拒否する', () => {
+  const { buildWorld } = require('./helpers');
+  for (const edition of ['java', 'bedrock']) {
+    const dir = tmp();
+    if (edition === 'java') buildWorld(path.join(dir, 'world')); else buildBedrockWorld(path.join(dir, 'world'));
+    // 片側だけの指定でも、world.json が正しいJSONになり、無制限の側は空で記録される
+    quiet(() => exportWorld(path.join(dir, 'world'), path.join(dir, 'half'), { range: buildRange({ x: '..20' }) }));
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'half/world.json'), 'utf8')).range, { x: '..20', z: '..' });
+
+    quiet(() => exportWorld(path.join(dir, 'world'), path.join(dir, 'all'))); // 範囲なし = 全チャンク
+    assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'all/world.json'), 'utf8')).range, undefined);
+    // 明示した範囲でvalidateすると、範囲外のチャンクを指摘する
+    const strict = validateText(path.join(dir, 'all'), { range: buildRange({ x: '0..20', z: '0..20' }) });
+    assert.ok(strict.problems.length >= 1, edition); // ディメンションごとに1件（最初の範囲外ファイル）
+    assert.ok(strict.problems.every((p) => /許可された範囲の外/.test(p)), strict.problems.join('\n'));
+    assert.deepStrictEqual(validateText(path.join(dir, 'all')).problems, []);
+    assert.throws(() => importWorld(path.join(dir, 'all'), path.join(dir, 'r1'), { range: buildRange({ x: '0..20', z: '0..20' }) }), /許可された範囲の外/);
+
+    // world.json の range を、記録どおりに守る（書き換えなければ通る）
+    quiet(() => exportWorld(path.join(dir, 'world'), path.join(dir, 'rec'), { range: buildRange({ x: '0..20', z: '0..20' }) }));
+    assert.deepStrictEqual(validateText(path.join(dir, 'rec')).problems, []);
+    // 記録された範囲より外のチャンクを足すと（範囲外のファイルを持ち込む）validateが失敗する
+    const from = path.join(dir, 'all/dimensions/minecraft/overworld/chunks');
+    const outFile = path.join(from, edition === 'java' ? 'r.0.0/c.31.31.json' : 'r.0.0/c.5.5.json');
+    const dest = path.join(dir, 'rec/dimensions/minecraft/overworld/chunks/r.0.0', path.basename(outFile));
+    fs.copyFileSync(outFile, dest);
+    assert.match(validateText(path.join(dir, 'rec')).problems.join('\n'), /許可された範囲の外/);
+    assert.throws(() => importWorld(path.join(dir, 'rec'), path.join(dir, 'r2')), /許可された範囲の外/);
+    // world.json の range を書き換えて逃げても、CI が明示する範囲では弾かれる
+    const mf = path.join(dir, 'rec/world.json');
+    const m = JSON.parse(fs.readFileSync(mf, 'utf8'));
+    m.range = { x: '..', z: '..' };
+    fs.writeFileSync(mf, JSON.stringify(m));
+    assert.deepStrictEqual(validateText(path.join(dir, 'rec')).problems, []);
+    assert.ok(validateText(path.join(dir, 'rec'), { range: buildRange({ x: '0..20', z: '0..20' }) }).problems.length >= 1);
+  }
+});
