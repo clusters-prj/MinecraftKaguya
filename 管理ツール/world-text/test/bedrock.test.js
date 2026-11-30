@@ -438,3 +438,26 @@ test('range: world.json に範囲が記録され、validate/to-world が範囲�
     assert.ok(validateText(path.join(dir, 'rec'), { range: buildRange({ x: '0..20', z: '0..20' }) }).problems.length >= 1);
   }
 });
+
+test('記録された設定: --no-data と範囲は world.json に記録され、to-text の既定になる', () => {
+  const { execFileSync } = require('child_process');
+  const cli = path.join(__dirname, '..', 'cli.js');
+  const dir = tmp();
+  buildBedrockWorld(path.join(dir, 'world'));
+  const run = (...a) => execFileSync(process.execPath, [cli, ...a], { encoding: 'utf8' });
+  run('to-text', path.join(dir, 'world'), path.join(dir, 'text'), '--no-data', '--x', '0..20', '--z', '0..20');
+  const meta = JSON.parse(fs.readFileSync(path.join(dir, 'text/world.json'), 'utf8'));
+  assert.strictEqual(meta.noData, true);
+  assert.deepStrictEqual(meta.range, { x: '0..20', z: '0..20' });
+  assert.ok(!fs.existsSync(path.join(dir, 'text/misc/map_-123.json')));
+  // 何も指定せず同じ出力先に出すと、記録された設定が使われる（マップは出ず、範囲外も出ない）
+  const out = run('to-text', path.join(dir, 'world'), path.join(dir, 'text'));
+  assert.match(out, /記録された範囲/);
+  assert.match(out, /--no-data/);
+  assert.ok(!fs.existsSync(path.join(dir, 'text/misc/map_-123.json')));
+  assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'text/dimensions/minecraft/overworld/chunks/r.0.0')).sort(), ['c.0.0.json', 'c.1.0.json']);
+  // --no-data を付けない新規の出力先にはマップが出て、noData は記録されない
+  run('to-text', path.join(dir, 'world'), path.join(dir, 'text2'));
+  assert.ok(fs.existsSync(path.join(dir, 'text2/misc/map_-123.json')));
+  assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'text2/world.json'), 'utf8')).noData, undefined);
+});

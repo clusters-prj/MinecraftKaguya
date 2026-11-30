@@ -55,11 +55,12 @@ function parseArgs(argv) {
   return { pos, opts };
 }
 
-/** 出力先の world.json にある range を範囲オブジェクトで返す。無い・読めないときは null */
-function readRecordedRange(dir) {
+/** 出力先の world.json に記録された設定を { range, noData } で返す。無い・読めないときは空 */
+function readRecorded(dir) {
   try {
-    return rangeFromMeta(JSON.parse(fs.readFileSync(path.join(dir, 'world.json'), 'utf8'))) || null;
-  } catch { return null; }
+    const meta = JSON.parse(fs.readFileSync(path.join(dir, 'world.json'), 'utf8'));
+    return { range: rangeFromMeta(meta) || undefined, noData: meta.noData === true };
+  } catch { return {}; }
 }
 
 function main() {
@@ -77,12 +78,14 @@ function main() {
       need(2);
       console.log(`ワールド → テキスト: ${a} → ${b}`);
       // 範囲を指定しなかったときは、出力先の world.json に記録された範囲を使う（誤って範囲外を混ぜないため）
-      if (!opts.range) {
-        const recorded = readRecordedRange(b);
-        if (recorded) {
-          opts.range = recorded;
-          console.log(`  出力先の world.json に記録された範囲を使います: ${describe(opts.range)}`);
-        }
+      const recorded = readRecorded(b);
+      if (!opts.range && recorded.range) {
+        opts.range = recorded.range;
+        console.log(`  出力先の world.json に記録された範囲を使います: ${describe(opts.range)}`);
+      }
+      if (opts.data === undefined && recorded.noData) {
+        opts.data = false;
+        console.log('  出力先の world.json に記録された設定を使います: マップ等を含めない(--no-data)');
       }
       if (opts.range) console.log(`  範囲: ${describe(opts.range)}（範囲にかかるチャンクは丸ごと含む）`);
       const stats = exportWorld(a, b, opts);

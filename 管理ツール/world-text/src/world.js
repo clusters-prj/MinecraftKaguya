@@ -206,6 +206,7 @@ function exportWorld(worldDir, textDir, opts = {}) {
   }
   const meta = { format: FORMAT, dataVersion, layout: found.layout, dimensions: dims.map((d) => d.id) };
   if (opts.range) meta.range = specOf(opts.range);
+  if (opts.data === false) meta.noData = true; // マップ等を含めない設定も記録する（次回以降の既定になる）
   writeFile(marker, pretty(meta) + '\n');
   return stats;
 }

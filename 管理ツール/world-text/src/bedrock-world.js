@@ -180,6 +180,7 @@ function exportBedrock(worldDir, textDir, opts = {}) {
     dimensions: Object.keys(stats),
   };
   if (opts.range) meta.range = specOf(opts.range);
+  if (opts.data === false) meta.noData = true; // マップを含めない設定も記録する（次回以降の既定になる）
   w.writeFile(marker, pretty(meta) + '\n');
   return stats;
 }
