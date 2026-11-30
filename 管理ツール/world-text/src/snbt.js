@@ -210,23 +210,22 @@ function parseList(p, depth) {
   if (arr) {
     p.i += arr[0].length;
     const kind = arr[1];
-    const nums = [];
-    skipWs(p);
-    if (p.s[p.i] === ']') p.i++;
-    else {
-      for (;;) {
-        skipWs(p);
-        const t = parseValue(p, depth + 1);
-        nums.push(t);
-        skipWs(p);
-        const d = p.s[p.i++];
-        if (d === ']') break;
-        if (d !== ',') fail(p, "',' か ']' が必要です");
-      }
+    // 配列の中身は数値だけで入れ子がないので、閉じ括弧までをまとめて切り出して高速に読む
+    const close = p.s.indexOf(']', p.i);
+    if (close < 0) fail(p, "配列が ']' で閉じていません");
+    const body = p.s.slice(p.i, close).trim();
+    const toks = body === '' ? [] : body.split(',');
+    const re = kind === 'B' ? /^\s*([-+]?\d+)[bB]?\s*$/ : kind === 'I' ? /^\s*([-+]?\d+)\s*$/ : /^\s*([-+]?\d+)[lL]?\s*$/;
+    const nums = new Array(toks.length);
+    for (let i = 0; i < toks.length; i++) {
+      const m = re.exec(toks[i]);
+      if (!m) fail(p, `配列の要素が不正です: "${toks[i].trim()}"`);
+      nums[i] = m[1];
     }
-    if (kind === 'B') return { type: 'byteArray', value: Int8Array.from(nums, (t) => Number(t.value)) };
-    if (kind === 'I') return { type: 'intArray', value: Int32Array.from(nums, (t) => Number(t.value)) };
-    return { type: 'longArray', value: BigInt64Array.from(nums, (t) => BigInt(t.value)) };
+    p.i = close + 1;
+    if (kind === 'B') return { type: 'byteArray', value: Int8Array.from(nums, (x) => (Number(x) << 24) >> 24) };
+    if (kind === 'I') return { type: 'intArray', value: Int32Array.from(nums, (x) => Number(x) | 0) };
+    return { type: 'longArray', value: BigInt64Array.from(nums, (x) => BigInt.asIntN(64, BigInt(x))) };
   }
   const items = [];
   let elemType = null;
