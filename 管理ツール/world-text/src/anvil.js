@@ -27,8 +27,8 @@ function inflate(type, data) {
   }
 }
 
-/** リージョンファイルのチャンクを順に返す。{ lx, lz, data(非圧縮NBTバイト列) } */
-function* readRegion(file) {
+/** リージョンファイルのチャンクを順に返す。{ lx, lz, data(非圧縮NBTバイト列) }。want(lx, lz) が false のチャンクは展開しない */
+function* readRegion(file, want) {
   const buf = fs.readFileSync(file);
   if (buf.length < SECTOR * 2) return; // 空ファイル
   const dir = path.dirname(file);
@@ -36,6 +36,7 @@ function* readRegion(file) {
   for (let i = 0; i < 1024; i++) {
     const entry = buf.readUInt32BE(i * 4);
     if (entry === 0) continue;
+    if (want && !want(i % 32, Math.floor(i / 32))) continue;
     const offset = (entry >>> 8) * SECTOR;
     const sectors = entry & 0xff;
     if (sectors === 0 || offset + 5 > buf.length) {

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 const { exportWorld, importWorld, validateText, verify } = require('./src/world');
+const { buildRange, describe } = require('./src/range');
 
 const USAGE = `world-text — Minecraft(Java版・Bedrock版)のワールド ⇔ テキスト変換ツール
 版はワールドフォルダから自動判定します（db/CURRENT があればBedrock）。
@@ -13,6 +14,8 @@ const USAGE = `world-text — Minecraft(Java版・Bedrock版)のワールド ⇔
 
 to-text のオプション:
   --dimension <id>   このディメンションだけ変換する (例: minecraft:overworld)。複数回指定可
+  --x <最小..最大>   このX範囲（ブロック座標・両端を含む）のチャンクだけ変換する。例: --x -1000..1000。片側は省略可（..1000）
+  --z <最小..最大>   Z範囲。--x と同じ書き方。範囲にかかるチャンクは丸ごと含まれる（Yは制限しない）
   --no-entities      エンティティ(entities/)を含めない
   --no-data          data/ 以下(Java: マップ・スコアボード等)、またはBedrockのマップ(map_*)を含めない
   --keep-player      プレイヤーデータを残す（Java: level.dat内のPlayer、Bedrock: ~local_playerとplayer_*）。既定では個人情報のため除く
@@ -24,7 +27,8 @@ to-world のオプション:
   --force                       出力先が空でなくても書き込む
 
 validate: テキストが壊れていないか検査します（ワールドは不要。PRのチェック用）。
-verify:   ワールドの内容とテキストが一致するか確認します。`;
+verify:   ワールドの内容とテキストが一致するか確認します。to-text で付けたのと同じオプション
+          （--dimension / --x / --z / --no-data / --keep-player）を付けてください。違うと差分として報告されます。`;
 
 function parseArgs(argv) {
   const pos = [];
@@ -33,6 +37,8 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === '--dimension') opts.dimensions.push(argv[++i]);
     else if (a === '--layout') opts.layout = argv[++i];
+    else if (a === '--x') opts.x = argv[++i];
+    else if (a === '--z') opts.z = argv[++i];
     else if (a === '--no-entities') opts.entities = false;
     else if (a === '--no-data') opts.data = false;
     else if (a === '--keep-player') opts.keepPlayer = true;
@@ -47,6 +53,9 @@ function parseArgs(argv) {
 
 function main() {
   const { pos, opts } = parseArgs(process.argv.slice(2));
+  if (opts.x === undefined && process.argv.includes('--x')) throw new Error('--x に範囲を指定してください');
+  if (opts.z === undefined && process.argv.includes('--z')) throw new Error('--z に範囲を指定してください');
+  opts.range = buildRange({ x: opts.x, z: opts.z });
   const [cmd, a, b] = pos;
   if (!cmd || opts.help) { console.log(USAGE); return; }
   const need = (n) => {
@@ -56,6 +65,7 @@ function main() {
     case 'to-text': {
       need(2);
       console.log(`ワールド → テキスト: ${a} → ${b}`);
+      if (opts.range) console.log(`  範囲: ${describe(opts.range)}（範囲にかかるチャンクは丸ごと含む）`);
       const stats = exportWorld(a, b, opts);
       console.log(`完了 (${Object.values(stats).reduce((x, y) => x + y, 0)} チャンク)`);
       break;

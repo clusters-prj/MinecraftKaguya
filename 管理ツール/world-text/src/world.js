@@ -15,6 +15,7 @@ const snbt = require('./snbt');
 const anvil = require('./anvil');
 const { pretty } = require('./pretty');
 const { chunkToText, chunkFromText, entitiesOnlyToText, entitiesToNbt } = require('./chunk');
+const { chunkInRange, regionInRange } = require('./range');
 
 const FORMAT = 1;
 const DIM_ID_RE = /^[a-z0-9_.-]+:[a-z0-9_./-]+$/;
@@ -77,11 +78,11 @@ function findDimensions(worldDir) {
 
 // ---------------------------------------------------------------- ワールド → チャンクのテキストオブジェクト
 
-function readEntityRegion(dir, rx, rz) {
+function readEntityRegion(dir, rx, rz, want) {
   const map = new Map();
   const file = path.join(dir, 'entities', `r.${rx}.${rz}.mca`);
   if (!fs.existsSync(file)) return map;
-  for (const c of anvil.readRegion(file)) {
+  for (const c of anvil.readRegion(file, want)) {
     const root = nbt.parse(c.data).tag.value;
     const items = root.has('Entities') ? root.get('Entities').value.items : [];
     map.set(`${c.lx},${c.lz}`, { items, dataVersion: root.has('DataVersion') ? root.get('DataVersion').value : 0 });
@@ -91,10 +92,13 @@ function readEntityRegion(dir, rx, rz) {
 
 /** ディメンション1つ分のチャンクを順に返す: { cx, cz, text } */
 function* iterDimensionChunks(dim, opts) {
+  const range = opts.range;
   for (const reg of anvil.listRegionFiles(path.join(dim.dir, 'region'))) {
-    const ents = opts.entities === false ? new Map() : readEntityRegion(dim.dir, reg.rx, reg.rz);
+    if (!regionInRange(range, reg.rx, reg.rz)) continue;
+    const inRange = (lx, lz) => chunkInRange(range, reg.rx * 32 + lx, reg.rz * 32 + lz);
+    const ents = opts.entities === false ? new Map() : readEntityRegion(dim.dir, reg.rx, reg.rz, inRange);
     const done = new Set();
-    for (const c of anvil.readRegion(reg.file)) {
+    for (const c of anvil.readRegion(reg.file, inRange)) {
       const cx = reg.rx * 32 + c.lx;
       const cz = reg.rz * 32 + c.lz;
       const key = `${c.lx},${c.lz}`;
