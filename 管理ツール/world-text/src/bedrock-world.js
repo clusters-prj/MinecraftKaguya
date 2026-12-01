@@ -70,7 +70,7 @@ function miscFileName(key) {
 
 const isPlayerKey = (key) => {
   const s = key.toString('latin1');
-  return s === '~local_player' || s.startsWith('player_');
+  return s === '~local_player' || s.startsWith('player_') || s === 'scoreboard'; // scoreboard はプレイヤー名を含む
 };
 
 function miscToObject(e) {
@@ -141,7 +141,7 @@ function collect(worldDir, opts) {
 
 function exportBedrock(worldDir, textDir, opts = {}) {
   const marker = path.join(textDir, 'world.json');
-  if (fs.existsSync(textDir) && fs.readdirSync(textDir).length > 0 && !fs.existsSync(marker) && !opts.force) {
+  if (!w.isEffectivelyEmpty(textDir) && !fs.existsSync(marker) && !opts.force) {
     throw new Error(`出力先が空ではなく、world.json もありません。誤って消さないよう中止しました: ${textDir} (上書きするなら --force)`);
   }
   const level = readLevelDat(worldDir);
@@ -180,6 +180,8 @@ function exportBedrock(worldDir, textDir, opts = {}) {
     dimensions: Object.keys(stats),
   };
   if (opts.range) meta.range = specOf(opts.range);
+  if (opts.data === false) meta.noData = true; // マップを含めない設定も記録する（次回以降の既定になる）
+  if (opts.dimensions && opts.dimensions.length) meta.onlyDimensions = [...opts.dimensions]; // 対象のディメンションも記録する
   w.writeFile(marker, pretty(meta) + '\n');
   return stats;
 }

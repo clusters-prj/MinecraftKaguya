@@ -43,6 +43,44 @@ function dimensionPath(worldDir, id, layout) {
   return path.join(worldDir, 'dimensions', id.slice(0, i), ...id.slice(i + 1).split('/'));
 }
 
+/** 許可するディメンションの一覧（world.json の onlyDimensions と、明示された --dimension）。どちらも守る */
+const allowedLists = (meta, opts) =>
+  [meta.onlyDimensions, opts && opts.dimensions].filter((l) => Array.isArray(l) && l.length > 0);
+
+/** dimensions/ に置かれているディメンションのID一覧（chunks フォルダを持つフォルダ） */
+function dimensionDirsInText(textDir) {
+  const out = [];
+  const base = path.join(textDir, 'dimensions');
+  if (!hasDir(base)) return out;
+  const walk = (dir, rel) => {
+    if (rel.length >= 2 && hasDir(path.join(dir, 'chunks'))) out.push(`${rel[0]}:${rel.slice(1).join('/')}`);
+    for (const name of fs.readdirSync(dir).sort()) {
+      if (name === 'chunks') continue;
+      const sub = path.join(dir, name);
+      if (hasDir(sub)) walk(sub, [...rel, name]);
+    }
+  };
+  walk(base, []);
+  return out;
+}
+
+/** 許可されていないディメンション、または world.json に載っていないのに置かれているディメンションの問題の一覧 */
+function dimensionProblems(textDir, meta, opts) {
+  const lists = allowedLists(meta, opts);
+  const out = [];
+  for (const id of meta.dimensions) {
+    if (!lists.every((l) => l.includes(id))) out.push(`許可されていないディメンションです: ${id}`);
+  }
+  for (const id of dimensionDirsInText(textDir)) {
+    if (!meta.dimensions.includes(id)) out.push(`world.json に載っていないディメンションのフォルダがあります: ${id}`);
+  }
+  return out;
+}
+
+/** README.md や .gitkeep だけが入っているフォルダは「空」とみなす（リポジトリの world/ にREADMEがあっても、最初の to-text を通すため） */
+const IGNORED_IN_EMPTY = new Set(['README.md', '.gitkeep', '.gitignore']);
+const isEffectivelyEmpty = (dir) => !fs.existsSync(dir) || fs.readdirSync(dir).every((n) => IGNORED_IN_EMPTY.has(n));
+
 const hasDir = (p) => fs.existsSync(p) && fs.statSync(p).isDirectory();
 
 /** ワールドフォルダ内のディメンションを探す。旧配置(region直下/DIM-1/DIM1)と新配置(dimensions/)の両方に対応 */
@@ -146,6 +184,9 @@ function levelToSnbt(worldDir, keepPlayer) {
   return { root, snbt: snbt.stringify(root, true) + '\n' };
 }
 
+/** マップのファイルか（旧: map_<番号>.dat、新しい配置を考えて maps/ フォルダ内も含める） */
+const isMapFile = (rel) => /(^|\/)map_\d+\.dat$/.test(rel) || /(^|\/)maps\//.test(rel);
+
 function listDatFiles(dir) {
   const out = [];
   if (!hasDir(dir)) return out;
@@ -174,7 +215,7 @@ function exportWorld(worldDir, textDir, opts = {}) {
   if (dims.length === 0) throw new Error('ワールドが見つかりません（region フォルダがありません）: ' + worldDir);
 
   const marker = path.join(textDir, 'world.json');
-  if (fs.existsSync(textDir) && fs.readdirSync(textDir).length > 0 && !fs.existsSync(marker) && !opts.force) {
+  if (!isEffectivelyEmpty(textDir) && !fs.existsSync(marker) && !opts.force) {
     throw new Error(`出力先が空ではなく、world.json もありません。誤って消さないよう中止しました: ${textDir} (上書きするなら --force)`);
   }
   for (const n of ['world.json', 'level.snbt', 'data', 'dimensions']) {
@@ -187,11 +228,20 @@ function exportWorld(worldDir, textDir, opts = {}) {
   const ld = level.root.value.get('Data');
   const dataVersion = ld && ld.value.has('DataVersion') ? ld.value.get('DataVersion').value : null;
 
-  if (opts.data !== false) {
-    for (const f of listDatFiles(path.join(worldDir, 'data'))) {
-      const t = nbt.parse(fs.readFileSync(f.full)).tag;
-      writeFile(path.join(textDir, 'data', f.rel.replace(/\.dat$/, '.snbt')), snbt.stringify(t, true) + '\n');
-    }
+  // data/ は、ワールドを開くのに必要なファイルを含む（26.x では world_gen_settings.dat。無いとクライアントが
+  // 「Overworld settings missing」で開けない）。--no-data で除くのは、容量の大きいマップだけ。
+  const dataFiles = listDatFiles(path.join(worldDir, 'data'));
+  // Paper(26.x)は、オーバーワールドのデータを dimensions/minecraft/overworld/data/ に置く。普通のクライアントは
+  // ワールド直下の data/ を読むので、直下に無いファイルだけを、直下の data/ として取り込む（paper/ 以下は Paper 専用なので除く）。
+  const have = new Set(dataFiles.map((f) => f.rel));
+  for (const f of listDatFiles(path.join(worldDir, 'dimensions', 'minecraft', 'overworld', 'data'))) {
+    if (!have.has(f.rel) && !f.rel.startsWith('paper/')) dataFiles.push(f);
+  }
+  for (const f of dataFiles) {
+    if (opts.data === false && isMapFile(f.rel)) continue;
+    if (!opts.keepPlayer && /(^|\/)scoreboard\.dat$/.test(f.rel)) continue; // プレイヤー名を含むので既定では除く
+    const t = nbt.parse(fs.readFileSync(f.full)).tag;
+    writeFile(path.join(textDir, 'data', f.rel.replace(/\.dat$/, '.snbt')), snbt.stringify(t, true) + '\n');
   }
 
   const stats = {};
@@ -206,6 +256,8 @@ function exportWorld(worldDir, textDir, opts = {}) {
   }
   const meta = { format: FORMAT, dataVersion, layout: found.layout, dimensions: dims.map((d) => d.id) };
   if (opts.range) meta.range = specOf(opts.range);
+  if (opts.data === false) meta.noData = true; // マップを含めない設定も記録する（次回以降の既定になる）
+  if (opts.dimensions && opts.dimensions.length) meta.onlyDimensions = [...opts.dimensions]; // 対象のディメンションも記録する
   writeFile(marker, pretty(meta) + '\n');
   return stats;
 }
@@ -265,6 +317,8 @@ function* iterTextRegions(dimTextDir, ranges = []) {
 
 function importWorld(textDir, worldDir, opts = {}) {
   const meta = readMeta(textDir);
+  const dimProblems = dimensionProblems(textDir, meta, opts);
+  if (dimProblems.length) throw new Error(dimProblems[0]);
   if (meta.edition === 'bedrock') return bedrock().importBedrock(textDir, worldDir, opts, [rangeFromMeta(meta), opts.range]);
   const ranges = [rangeFromMeta(meta), opts.range]; // world.json に記録された範囲と、指定された範囲の両方を守る
   const layout = opts.layout || meta.layout || 'dimensions';
@@ -343,14 +397,21 @@ function validateText(textDir, opts = {}) {
   try { meta = readMeta(textDir); } catch (e) { return { problems: [e.message], chunks }; }
   let ranges;
   try { ranges = [rangeFromMeta(meta), opts.range]; } catch (e) { return { problems: [e.message], chunks }; }
-  if (meta.edition === 'bedrock') return bedrock().validateBedrock(textDir, ranges);
+  const dimProblems = dimensionProblems(textDir, meta, opts);
+  if (meta.edition === 'bedrock') {
+    const r = bedrock().validateBedrock(textDir, ranges);
+    return { problems: [...dimProblems, ...r.problems], chunks: r.chunks };
+  }
+  problems.push(...dimProblems);
   try {
     snbt.parse(fs.readFileSync(path.join(textDir, 'level.snbt'), 'utf8'));
   } catch (e) { problems.push(`level.snbt: ${e.message}`); }
   for (const f of listSnbtFiles(path.join(textDir, 'data'))) {
     try { snbt.parse(fs.readFileSync(f.full, 'utf8')); } catch (e) { problems.push(`${f.full}: ${e.message}`); }
   }
+  const lists = allowedLists(meta, opts);
   for (const id of meta.dimensions) {
+    if (!lists.every((l) => l.includes(id))) continue; // 許可されていないディメンションは、上で指摘済みなので中身は見ない
     const dimDir = textDimDir(textDir, id);
     try {
       for (const reg of iterTextRegions(dimDir, ranges)) {
@@ -362,6 +423,29 @@ function validateText(textDir, opts = {}) {
     } catch (e) { problems.push(e.message); }
   }
   return { problems, chunks };
+}
+
+/**
+ * テキストのチャンクファイルの整形を、ツールが出力する形（pretty）にそろえる。手で編集された・別の整形のJSONを、
+ * 差分が出ない形にするため。中身は変えない。戻り値: { total, rewritten }
+ */
+function normalizeText(textDir) {
+  const meta = readMeta(textDir);
+  let total = 0;
+  let rewritten = 0;
+  for (const id of meta.dimensions) {
+    for (const reg of iterTextRegions(textDimDir(textDir, id))) {
+      for (const c of reg.chunks) {
+        total++;
+        const want = pretty(c.text) + '\n';
+        if (fs.readFileSync(c.file, 'utf8') !== want) {
+          fs.writeFileSync(c.file, want);
+          rewritten++;
+        }
+      }
+    }
+  }
+  return { total, rewritten };
 }
 
 /** ワールドとテキストの内容が一致するか確認する（ワールド側から再生成して比較） */
@@ -403,4 +487,4 @@ function verify(worldDir, textDir, opts = {}) {
   return diffs;
 }
 
-module.exports = { exportWorld, importWorld, validateText, verify, findDimensions, dimensionPath, FORMAT, readMeta, iterTextRegions, textDimDir, chunkRel, writeFile };
+module.exports = { isEffectivelyEmpty, exportWorld, importWorld, validateText, normalizeText, verify, findDimensions, dimensionPath, FORMAT, readMeta, iterTextRegions, textDimDir, chunkRel, writeFile };

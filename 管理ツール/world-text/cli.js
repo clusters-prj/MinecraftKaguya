@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-const { exportWorld, importWorld, validateText, verify } = require('./src/world');
+const { exportWorld, importWorld, validateText, normalizeText, verify } = require('./src/world');
 const { buildRange, describe, rangeFromMeta } = require('./src/range');
 const fs = require('fs');
 const path = require('path');
@@ -13,24 +13,28 @@ const USAGE = `world-text — Minecraft(Java版・Bedrock版)のワールド ⇔
   node cli.js to-world <テキストフォルダ> <出力ワールドフォルダ> [オプション]
   node cli.js validate <テキストフォルダ>
   node cli.js verify   <ワールドフォルダ> <テキストフォルダ> [オプション]
+  node cli.js normalize <テキストフォルダ>
 
 to-text のオプション:
-  --dimension <id>   このディメンションだけ変換する (例: minecraft:overworld)。複数回指定可
+  --dimension <id>   このディメンションだけ変換する (例: minecraft:overworld)。複数回指定可。world.json に記録され、次回以降の既定になる
   --x <最小..最大>   このX範囲（ブロック座標・両端を含む）のチャンクだけ変換する。例: --x -1000..1000。片側は省略可（..1000）
   --z <最小..最大>   Z範囲。--x と同じ書き方。範囲にかかるチャンクは丸ごと含まれる（Yは制限しない）
   --no-entities      エンティティ(entities/)を含めない
-  --no-data          data/ 以下(Java: マップ・スコアボード等)、またはBedrockのマップ(map_*)を含めない
-  --keep-player      プレイヤーデータを残す（Java: level.dat内のPlayer、Bedrock: ~local_playerとplayer_*）。既定では個人情報のため除く
+  --no-data          マップ（Java: data/ 内の map_*.dat など、Bedrock: map_*）を含めない。data/ のそれ以外のファイル（world_gen_settings.dat 等）は含める
+  --keep-player      プレイヤーデータを残す（Java: level.dat内のPlayer、Bedrock: ~local_playerとplayer_*）と、スコアボード（プレイヤー名を含む）。既定では個人情報のため除く
   --force            出力先が空でなくても書き込む
 
 to-world のオプション:
   --x / --z                     指定した範囲の外のチャンクがテキストにあればエラーにする（world.json に記録された範囲は常に守る）
+  --dimension <id>              指定したディメンション以外がテキストにあればエラーにする（world.json に記録されたものは常に守る）
   --layout <legacy|dimensions>  ワールドフォルダの配置（Java版）。省略時は world.json の記録に従う
   --no-compress                 LevelDBを無圧縮で書く（Bedrock版）。既定は実機と同じraw deflate
   --force                       出力先が空でなくても書き込む
 
+normalize: チャンクのJSONの整形を、ツールが出力する形にそろえます（中身は変えません。手で編集したあとの差分を減らす）。
 validate: テキストが壊れていないか検査します（ワールドは不要。PRのチェック用）。
           --x / --z を付けると、その範囲の外のチャンクがあればエラーにします。world.json に range があれば、それも守ります。
+          --dimension を付ける（複数可）と、それ以外のディメンションがあればエラーにします（world.json の onlyDimensions も守る）。
 verify:   ワールドの内容とテキストが一致するか確認します。to-text で付けたのと同じオプション
           （--dimension / --x / --z / --no-data / --keep-player）を付けてください。違うと差分として報告されます。`;
 
@@ -55,11 +59,16 @@ function parseArgs(argv) {
   return { pos, opts };
 }
 
-/** 出力先の world.json にある range を範囲オブジェクトで返す。無い・読めないときは null */
-function readRecordedRange(dir) {
+/** 出力先の world.json に記録された設定を { range, noData, dimensions } で返す。無い・読めないときは空 */
+function readRecorded(dir) {
   try {
-    return rangeFromMeta(JSON.parse(fs.readFileSync(path.join(dir, 'world.json'), 'utf8'))) || null;
-  } catch { return null; }
+    const meta = JSON.parse(fs.readFileSync(path.join(dir, 'world.json'), 'utf8'));
+    return {
+      range: rangeFromMeta(meta) || undefined,
+      noData: meta.noData === true,
+      dimensions: Array.isArray(meta.onlyDimensions) ? meta.onlyDimensions : undefined,
+    };
+  } catch { return {}; }
 }
 
 function main() {
@@ -77,12 +86,18 @@ function main() {
       need(2);
       console.log(`ワールド → テキスト: ${a} → ${b}`);
       // 範囲を指定しなかったときは、出力先の world.json に記録された範囲を使う（誤って範囲外を混ぜないため）
-      if (!opts.range) {
-        const recorded = readRecordedRange(b);
-        if (recorded) {
-          opts.range = recorded;
-          console.log(`  出力先の world.json に記録された範囲を使います: ${describe(opts.range)}`);
-        }
+      const recorded = readRecorded(b);
+      if (!opts.range && recorded.range) {
+        opts.range = recorded.range;
+        console.log(`  出力先の world.json に記録された範囲を使います: ${describe(opts.range)}`);
+      }
+      if (opts.dimensions.length === 0 && recorded.dimensions && recorded.dimensions.length) {
+        opts.dimensions = recorded.dimensions;
+        console.log(`  出力先の world.json に記録されたディメンションを使います: ${opts.dimensions.join(', ')}`);
+      }
+      if (opts.data === undefined && recorded.noData) {
+        opts.data = false;
+        console.log('  出力先の world.json に記録された設定を使います: マップ等を含めない(--no-data)');
       }
       if (opts.range) console.log(`  範囲: ${describe(opts.range)}（範囲にかかるチャンクは丸ごと含む）`);
       const stats = exportWorld(a, b, opts);
@@ -106,6 +121,12 @@ function main() {
       } else {
         console.log(`OK (${chunks} チャンクを検査しました)`);
       }
+      break;
+    }
+    case 'normalize': {
+      need(1);
+      const { total, rewritten } = normalizeText(a);
+      console.log(`OK (${total} チャンク中 ${rewritten} 件の整形をそろえました)`);
       break;
     }
     case 'verify': {
