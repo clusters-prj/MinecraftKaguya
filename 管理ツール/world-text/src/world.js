@@ -43,6 +43,10 @@ function dimensionPath(worldDir, id, layout) {
   return path.join(worldDir, 'dimensions', id.slice(0, i), ...id.slice(i + 1).split('/'));
 }
 
+/** README.md や .gitkeep だけが入っているフォルダは「空」とみなす（リポジトリの world/ にREADMEがあっても、最初の to-text を通すため） */
+const IGNORED_IN_EMPTY = new Set(['README.md', '.gitkeep', '.gitignore']);
+const isEffectivelyEmpty = (dir) => !fs.existsSync(dir) || fs.readdirSync(dir).every((n) => IGNORED_IN_EMPTY.has(n));
+
 const hasDir = (p) => fs.existsSync(p) && fs.statSync(p).isDirectory();
 
 /** ワールドフォルダ内のディメンションを探す。旧配置(region直下/DIM-1/DIM1)と新配置(dimensions/)の両方に対応 */
@@ -174,7 +178,7 @@ function exportWorld(worldDir, textDir, opts = {}) {
   if (dims.length === 0) throw new Error('ワールドが見つかりません（region フォルダがありません）: ' + worldDir);
 
   const marker = path.join(textDir, 'world.json');
-  if (fs.existsSync(textDir) && fs.readdirSync(textDir).length > 0 && !fs.existsSync(marker) && !opts.force) {
+  if (!isEffectivelyEmpty(textDir) && !fs.existsSync(marker) && !opts.force) {
     throw new Error(`出力先が空ではなく、world.json もありません。誤って消さないよう中止しました: ${textDir} (上書きするなら --force)`);
   }
   for (const n of ['world.json', 'level.snbt', 'data', 'dimensions']) {
@@ -427,4 +431,4 @@ function verify(worldDir, textDir, opts = {}) {
   return diffs;
 }
 
-module.exports = { exportWorld, importWorld, validateText, normalizeText, verify, findDimensions, dimensionPath, FORMAT, readMeta, iterTextRegions, textDimDir, chunkRel, writeFile };
+module.exports = { isEffectivelyEmpty, exportWorld, importWorld, validateText, normalizeText, verify, findDimensions, dimensionPath, FORMAT, readMeta, iterTextRegions, textDimDir, chunkRel, writeFile };

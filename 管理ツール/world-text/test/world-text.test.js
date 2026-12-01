@@ -180,4 +180,10 @@ test('出力先の保護', () => {
   assert.ok(fs.existsSync(path.join(dir, 'other', 'precious.txt')));
   quiet(() => exportWorld(path.join(dir, 'world'), path.join(dir, 'text')));
   assert.throws(() => importWorld(path.join(dir, 'text'), path.join(dir, 'other')), /空ではありません/);
+  // README.md だけが入っているフォルダ（リポジトリの world/ など）は空とみなして、そのまま書き込める
+  fs.mkdirSync(path.join(dir, 'readme-only'));
+  fs.writeFileSync(path.join(dir, 'readme-only', 'README.md'), '# world');
+  quiet(() => exportWorld(path.join(dir, 'world'), path.join(dir, 'readme-only')));
+  assert.ok(fs.existsSync(path.join(dir, 'readme-only', 'world.json')));
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'readme-only', 'README.md'), 'utf8'), '# world'); // READMEは残る
 });

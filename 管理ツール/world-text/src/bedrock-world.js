@@ -141,7 +141,7 @@ function collect(worldDir, opts) {
 
 function exportBedrock(worldDir, textDir, opts = {}) {
   const marker = path.join(textDir, 'world.json');
-  if (fs.existsSync(textDir) && fs.readdirSync(textDir).length > 0 && !fs.existsSync(marker) && !opts.force) {
+  if (!w.isEffectivelyEmpty(textDir) && !fs.existsSync(marker) && !opts.force) {
     throw new Error(`出力先が空ではなく、world.json もありません。誤って消さないよう中止しました: ${textDir} (上書きするなら --force)`);
   }
   const level = readLevelDat(worldDir);
