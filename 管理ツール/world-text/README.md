@@ -35,7 +35,7 @@ node 管理ツール/world-text/cli.js verify <ワールドフォルダ> <テキ
 | `--x <最小..最大>` | to-text / verify / validate / to-world | このX範囲（ブロック座標、両端を含む）のチャンクだけ処理する。例 `--x -1000..1000`。片側は省略可（`..1000`）。validate / to-world では「範囲外のチャンクがあればエラー」になる |
 | `--z <最小..最大>` | 同上 | Z範囲。書き方は `--x` と同じ |
 | `--no-entities` | to-text | エンティティ（`entities/`）を含めない |
-| `--no-data` | to-text | Java 版は `data/` 以下（マップ・スコアボード等）、統合版はマップ（`map_*`）を含めない |
+| `--no-data` | to-text | マップ（Java 版は `data/` 内の `map_*.dat` など、統合版は `map_*`）を含めない。`data/` のそれ以外のファイル（26.x の `world_gen_settings.dat` など、ワールドを開くのに必要なもの）は常に含める |
 | `--keep-player` | to-text | プレイヤーデータを残す（Java 版は `level.dat` の `Player`、統合版は `~local_player` と `player_*`）。既定は個人情報なので除く |
 | `--layout legacy\|dimensions` | to-world | ワールドフォルダの配置（Java 版）。省略時は `world.json` の記録どおり |
 | `--no-compress` | to-world | LevelDB を無圧縮で書く（統合版）。既定は実機と同じ raw deflate |

@@ -20,7 +20,7 @@ to-text のオプション:
   --x <最小..最大>   このX範囲（ブロック座標・両端を含む）のチャンクだけ変換する。例: --x -1000..1000。片側は省略可（..1000）
   --z <最小..最大>   Z範囲。--x と同じ書き方。範囲にかかるチャンクは丸ごと含まれる（Yは制限しない）
   --no-entities      エンティティ(entities/)を含めない
-  --no-data          data/ 以下(Java: マップ・スコアボード等)、またはBedrockのマップ(map_*)を含めない
+  --no-data          マップ（Java: data/ 内の map_*.dat など、Bedrock: map_*）を含めない。data/ のそれ以外のファイル（world_gen_settings.dat 等）は含める
   --keep-player      プレイヤーデータを残す（Java: level.dat内のPlayer、Bedrock: ~local_playerとplayer_*）。既定では個人情報のため除く
   --force            出力先が空でなくても書き込む
 

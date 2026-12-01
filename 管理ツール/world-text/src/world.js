@@ -184,6 +184,9 @@ function levelToSnbt(worldDir, keepPlayer) {
   return { root, snbt: snbt.stringify(root, true) + '\n' };
 }
 
+/** マップのファイルか（旧: map_<番号>.dat、新しい配置を考えて maps/ フォルダ内も含める） */
+const isMapFile = (rel) => /(^|\/)map_\d+\.dat$/.test(rel) || /(^|\/)maps\//.test(rel);
+
 function listDatFiles(dir) {
   const out = [];
   if (!hasDir(dir)) return out;
@@ -225,11 +228,12 @@ function exportWorld(worldDir, textDir, opts = {}) {
   const ld = level.root.value.get('Data');
   const dataVersion = ld && ld.value.has('DataVersion') ? ld.value.get('DataVersion').value : null;
 
-  if (opts.data !== false) {
-    for (const f of listDatFiles(path.join(worldDir, 'data'))) {
-      const t = nbt.parse(fs.readFileSync(f.full)).tag;
-      writeFile(path.join(textDir, 'data', f.rel.replace(/\.dat$/, '.snbt')), snbt.stringify(t, true) + '\n');
-    }
+  // data/ は、ワールドを開くのに必要なファイルを含む（26.x では world_gen_settings.dat。無いとクライアントが
+  // 「Overworld settings missing」で開けない）。--no-data で除くのは、容量の大きいマップだけ。
+  for (const f of listDatFiles(path.join(worldDir, 'data'))) {
+    if (opts.data === false && isMapFile(f.rel)) continue;
+    const t = nbt.parse(fs.readFileSync(f.full)).tag;
+    writeFile(path.join(textDir, 'data', f.rel.replace(/\.dat$/, '.snbt')), snbt.stringify(t, true) + '\n');
   }
 
   const stats = {};
@@ -244,7 +248,7 @@ function exportWorld(worldDir, textDir, opts = {}) {
   }
   const meta = { format: FORMAT, dataVersion, layout: found.layout, dimensions: dims.map((d) => d.id) };
   if (opts.range) meta.range = specOf(opts.range);
-  if (opts.data === false) meta.noData = true; // マップ等を含めない設定も記録する（次回以降の既定になる）
+  if (opts.data === false) meta.noData = true; // マップを含めない設定も記録する（次回以降の既定になる）
   if (opts.dimensions && opts.dimensions.length) meta.onlyDimensions = [...opts.dimensions]; // 対象のディメンションも記録する
   writeFile(marker, pretty(meta) + '\n');
   return stats;

@@ -522,3 +522,32 @@ test('ディメンションの制限: 記録・既定・拒否（Java版・統�
     assert.ok(validateText(path.join(dir, 'only'), { dimensions: ['minecraft:overworld'] }).problems.some((p) => /the_end/.test(p)), edition);
   }
 });
+
+test('--no-data は、マップだけを除く（world_gen_settings などは含める）。復元でも戻る', () => {
+  const { buildWorld } = require('./helpers');
+  const zlib = require('zlib');
+  const dir = tmp();
+  const w = path.join(dir, 'world');
+  buildWorld(w);
+  const putDat = (rel, tag) => {
+    const f = path.join(w, 'data', rel);
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, zlib.gzipSync(nbt.serialize(nbt.compound(new Map([['data', nbt.tag('int', tag)]])), '')));
+  };
+  putDat('minecraft/world_gen_settings.dat', 1); // これが無いと、26.x のクライアントはワールドを開けない
+  putDat('map_5.dat', 2);                        // 旧形式のマップ
+  putDat('minecraft/maps/7.dat', 3);             // 新しい配置のマップ（想定）
+  quiet(() => exportWorld(w, path.join(dir, 'nodata'), { data: false }));
+  const has = (rel) => fs.existsSync(path.join(dir, 'nodata/data', rel));
+  assert.ok(has('minecraft/world_gen_settings.snbt'), 'world_gen_settings は含める');
+  assert.ok(has('scoreboard.snbt'), 'マップ以外は含める');
+  assert.ok(!has('map_5.snbt') && !has('minecraft/maps/7.snbt'), 'マップは除く');
+  assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'nodata/world.json'), 'utf8')).noData, true);
+  // --no-data なしなら、マップも含める
+  quiet(() => exportWorld(w, path.join(dir, 'all')));
+  assert.ok(fs.existsSync(path.join(dir, 'all/data/map_5.snbt')) && fs.existsSync(path.join(dir, 'all/data/minecraft/maps/7.snbt')));
+  // 復元すると、world_gen_settings が戻る
+  quiet(() => importWorld(path.join(dir, 'nodata'), path.join(dir, 'restored')));
+  assert.ok(fs.existsSync(path.join(dir, 'restored/data/minecraft/world_gen_settings.dat')));
+  assert.ok(!fs.existsSync(path.join(dir, 'restored/data/map_5.dat')));
+});
