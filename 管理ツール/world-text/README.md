@@ -31,7 +31,7 @@ node 管理ツール/world-text/cli.js verify <ワールドフォルダ> <テキ
 
 | オプション | 対象 | 意味 |
 |---|---|---|
-| `--dimension <id>` | to-text / verify | そのディメンションだけ処理（例 `minecraft:overworld`）。複数指定可 |
+| `--dimension <id>` | to-text / verify / validate / to-world | そのディメンションだけ処理（例 `minecraft:overworld`）。複数指定可。`world.json` の `onlyDimensions` に記録され、次回の `to-text` の既定になる。validate / to-world では「それ以外のディメンションがあればエラー」になる |
 | `--x <最小..最大>` | to-text / verify / validate / to-world | このX範囲（ブロック座標、両端を含む）のチャンクだけ処理する。例 `--x -1000..1000`。片側は省略可（`..1000`）。validate / to-world では「範囲外のチャンクがあればエラー」になる |
 | `--z <最小..最大>` | 同上 | Z範囲。書き方は `--x` と同じ |
 | `--no-entities` | to-text | エンティティ（`entities/`）を含めない |
@@ -136,6 +136,10 @@ node tools/world-text/cli.js to-text <ワールドフォルダ> world --x -1000.
 - 範囲に関係なく含まれるもの: `level.dat`（`level.snbt`）、Java 版の `data/`、統合版の `misc/`（マップ等）と `files/`。
   容量を減らしたいときは `--no-data` も使ってください。
 - `verify` には、`to-text` で付けたものと**同じオプション**（`--x` `--z` `--no-data` など）を付けてください。違うと差分として報告されます。
+- **対象のディメンションも同じ仕組みで制限できます。** たとえばエンドを外して運用するなら、最初の `to-text` に
+  `--dimension minecraft:overworld --dimension minecraft:the_nether` を付けます。`world.json` に `"onlyDimensions"` が記録され、
+  以降は省略しても同じになります。`validate` と `to-world` は、許可されていないディメンションがあるとエラーにします。
+  `world.json` に載せずに `dimensions/` へ置かれたディメンションも検出します。CI などでは `--dimension` を明示してください。
 - **範囲は `world.json` に記録されます**（`"range": { "x": "-1000..1000", "z": "-1000..1000" }`）。
   - `to-text` で `--x` / `--z` を省略すると、**出力先の `world.json` に記録された範囲が自動で使われます**（「記録された範囲を使います」と表示されます）。
     貢献用リポジトリのように範囲を決めて運用するとき、うっかり範囲外を混ぜないための仕組みです。

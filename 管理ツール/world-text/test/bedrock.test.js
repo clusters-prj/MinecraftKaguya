@@ -479,3 +479,46 @@ test('normalize: 手編集で崩れた整形をそろえる（中身は変えな
   assert.match(execFileSync(process.execPath, [cli, 'normalize', path.join(dir, 'text')], { encoding: 'utf8' }), /0 件/); // 2回目は何もしない
   assert.deepStrictEqual(validateText(path.join(dir, 'text')).problems, []);
 });
+
+test('ディメンションの制限: 記録・既定・拒否（Java版・統合版）', () => {
+  const { buildWorld } = require('./helpers');
+  const { execFileSync } = require('child_process');
+  const cli = path.join(__dirname, '..', 'cli.js');
+  const run = (...a) => execFileSync(process.execPath, [cli, ...a], { encoding: 'utf8' });
+  for (const edition of ['java', 'bedrock']) {
+    const dir = tmp();
+    if (edition === 'java') buildWorld(path.join(dir, 'world')); else buildBedrockWorld(path.join(dir, 'world'));
+    const w = path.join(dir, 'world');
+    // 全ディメンションで出力 → ネザーも入っている
+    run('to-text', w, path.join(dir, 'all'));
+    assert.ok(JSON.parse(fs.readFileSync(path.join(dir, 'all/world.json'), 'utf8')).dimensions.includes('minecraft:the_nether'));
+    // オーバーワールドだけで出力 → world.json に記録される
+    run('to-text', w, path.join(dir, 'only'), '--dimension', 'minecraft:overworld');
+    const meta = JSON.parse(fs.readFileSync(path.join(dir, 'only/world.json'), 'utf8'));
+    assert.deepStrictEqual(meta.onlyDimensions, ['minecraft:overworld']);
+    assert.deepStrictEqual(meta.dimensions, ['minecraft:overworld']);
+    assert.ok(!fs.existsSync(path.join(dir, 'only/dimensions/minecraft/the_nether')));
+    // 指定なしで同じ出力先に出すと、記録されたディメンションが使われる
+    const out = run('to-text', w, path.join(dir, 'only'));
+    assert.match(out, /記録されたディメンション/);
+    assert.ok(!fs.existsSync(path.join(dir, 'only/dimensions/minecraft/the_nether')));
+    assert.deepStrictEqual(validateText(path.join(dir, 'only')).problems, []);
+
+    // 明示した --dimension で validate すると、許可外のディメンションを指摘する
+    const strict = validateText(path.join(dir, 'all'), { dimensions: ['minecraft:overworld'] });
+    assert.ok(strict.problems.some((p) => /許可されていないディメンション.*the_nether/.test(p)), edition);
+    assert.throws(() => importWorld(path.join(dir, 'all'), path.join(dir, 'r1'), { dimensions: ['minecraft:overworld'] }), /許可されていないディメンション/);
+
+    // world.json に載せずに、dimensions/ へ余分なディメンションを置いても検出する
+    fs.cpSync(path.join(dir, 'all/dimensions/minecraft/the_nether'), path.join(dir, 'only/dimensions/minecraft/the_end'), { recursive: true });
+    const stray = validateText(path.join(dir, 'only'));
+    assert.ok(stray.problems.some((p) => /world\.json に載っていないディメンション.*the_end/.test(p)), edition);
+    // world.json の onlyDimensions を書き換えて逃げても、CI が明示する --dimension で弾かれる
+    const mf = path.join(dir, 'only/world.json');
+    const m = JSON.parse(fs.readFileSync(mf, 'utf8'));
+    delete m.onlyDimensions;
+    m.dimensions = ['minecraft:overworld', 'minecraft:the_end'];
+    fs.writeFileSync(mf, JSON.stringify(m));
+    assert.ok(validateText(path.join(dir, 'only'), { dimensions: ['minecraft:overworld'] }).problems.some((p) => /the_end/.test(p)), edition);
+  }
+});

@@ -181,6 +181,7 @@ function exportBedrock(worldDir, textDir, opts = {}) {
   };
   if (opts.range) meta.range = specOf(opts.range);
   if (opts.data === false) meta.noData = true; // マップを含めない設定も記録する（次回以降の既定になる）
+  if (opts.dimensions && opts.dimensions.length) meta.onlyDimensions = [...opts.dimensions]; // 対象のディメンションも記録する
   w.writeFile(marker, pretty(meta) + '\n');
   return stats;
 }
