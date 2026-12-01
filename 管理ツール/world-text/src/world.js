@@ -365,6 +365,29 @@ function validateText(textDir, opts = {}) {
   return { problems, chunks };
 }
 
+/**
+ * テキストのチャンクファイルの整形を、ツールが出力する形（pretty）にそろえる。手で編集された・別の整形のJSONを、
+ * 差分が出ない形にするため。中身は変えない。戻り値: { total, rewritten }
+ */
+function normalizeText(textDir) {
+  const meta = readMeta(textDir);
+  let total = 0;
+  let rewritten = 0;
+  for (const id of meta.dimensions) {
+    for (const reg of iterTextRegions(textDimDir(textDir, id))) {
+      for (const c of reg.chunks) {
+        total++;
+        const want = pretty(c.text) + '\n';
+        if (fs.readFileSync(c.file, 'utf8') !== want) {
+          fs.writeFileSync(c.file, want);
+          rewritten++;
+        }
+      }
+    }
+  }
+  return { total, rewritten };
+}
+
 /** ワールドとテキストの内容が一致するか確認する（ワールド側から再生成して比較） */
 function verify(worldDir, textDir, opts = {}) {
   const meta = readMeta(textDir);
@@ -404,4 +427,4 @@ function verify(worldDir, textDir, opts = {}) {
   return diffs;
 }
 
-module.exports = { exportWorld, importWorld, validateText, verify, findDimensions, dimensionPath, FORMAT, readMeta, iterTextRegions, textDimDir, chunkRel, writeFile };
+module.exports = { exportWorld, importWorld, validateText, normalizeText, verify, findDimensions, dimensionPath, FORMAT, readMeta, iterTextRegions, textDimDir, chunkRel, writeFile };

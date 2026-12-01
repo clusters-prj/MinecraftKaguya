@@ -461,3 +461,21 @@ test('記録された設定: --no-data と範囲は world.json に記録され�
   assert.ok(fs.existsSync(path.join(dir, 'text2/misc/map_-123.json')));
   assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'text2/world.json'), 'utf8')).noData, undefined);
 });
+
+test('normalize: 手編集で崩れた整形をそろえる（中身は変えない）', () => {
+  const { execFileSync } = require('child_process');
+  const cli = path.join(__dirname, '..', 'cli.js');
+  const dir = tmp();
+  buildBedrockWorld(path.join(dir, 'world'));
+  quiet(() => exportWorld(path.join(dir, 'world'), path.join(dir, 'text')));
+  const f = path.join(dir, 'text/dimensions/minecraft/overworld/chunks/r.0.0/c.0.0.json');
+  const original = fs.readFileSync(f, 'utf8');
+  const obj = JSON.parse(original);
+  fs.writeFileSync(f, JSON.stringify(obj)); // 1行に潰す（別の整形）
+  assert.notStrictEqual(fs.readFileSync(f, 'utf8'), original);
+  const out = execFileSync(process.execPath, [cli, 'normalize', path.join(dir, 'text')], { encoding: 'utf8' });
+  assert.match(out, /整形をそろえました/);
+  assert.strictEqual(fs.readFileSync(f, 'utf8'), original); // 元のツール出力と完全に同じに戻る
+  assert.match(execFileSync(process.execPath, [cli, 'normalize', path.join(dir, 'text')], { encoding: 'utf8' }), /0 件/); // 2回目は何もしない
+  assert.deepStrictEqual(validateText(path.join(dir, 'text')).problems, []);
+});

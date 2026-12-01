@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-const { exportWorld, importWorld, validateText, verify } = require('./src/world');
+const { exportWorld, importWorld, validateText, normalizeText, verify } = require('./src/world');
 const { buildRange, describe, rangeFromMeta } = require('./src/range');
 const fs = require('fs');
 const path = require('path');
@@ -13,6 +13,7 @@ const USAGE = `world-text — Minecraft(Java版・Bedrock版)のワールド ⇔
   node cli.js to-world <テキストフォルダ> <出力ワールドフォルダ> [オプション]
   node cli.js validate <テキストフォルダ>
   node cli.js verify   <ワールドフォルダ> <テキストフォルダ> [オプション]
+  node cli.js normalize <テキストフォルダ>
 
 to-text のオプション:
   --dimension <id>   このディメンションだけ変換する (例: minecraft:overworld)。複数回指定可
@@ -29,6 +30,7 @@ to-world のオプション:
   --no-compress                 LevelDBを無圧縮で書く（Bedrock版）。既定は実機と同じraw deflate
   --force                       出力先が空でなくても書き込む
 
+normalize: チャンクのJSONの整形を、ツールが出力する形にそろえます（中身は変えません。手で編集したあとの差分を減らす）。
 validate: テキストが壊れていないか検査します（ワールドは不要。PRのチェック用）。
           --x / --z を付けると、その範囲の外のチャンクがあればエラーにします。world.json に range があれば、それも守ります。
 verify:   ワールドの内容とテキストが一致するか確認します。to-text で付けたのと同じオプション
@@ -109,6 +111,12 @@ function main() {
       } else {
         console.log(`OK (${chunks} チャンクを検査しました)`);
       }
+      break;
+    }
+    case 'normalize': {
+      need(1);
+      const { total, rewritten } = normalizeText(a);
+      console.log(`OK (${total} チャンク中 ${rewritten} 件の整形をそろえました)`);
       break;
     }
     case 'verify': {
