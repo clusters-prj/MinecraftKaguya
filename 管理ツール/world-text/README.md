@@ -111,6 +111,18 @@ node 管理ツール/world-text/cli.js verify <ワールドフォルダ> <テキ
 **POI（`poi/`）と `playerdata/` は含みません。** POI は村人の職業ブロックなどの記録で、無くてもゲームは動きますが、
 村人が職場や寝床を探し直すことがあります。プレイヤーデータは個人情報のため意図的に外しています。
 
+## Paper（26.x）のワールドを、普通のクライアントで開けるようにする
+
+Paper（26.x）は、オーバーワールドのデータ（`world_gen_settings.dat` など）を、ワールド直下の `data/` ではなく、
+`dimensions/minecraft/overworld/data/` に置きます。普通のクライアントは直下の `data/minecraft/world_gen_settings.dat` を読み、
+無いと「Overworld settings missing」でワールドを開けません。
+
+`to-text` は、**直下の `data/` に無いファイルだけを**、オーバーワールドのフォルダの `data/` から、直下の `data/` として取り込みます
+（同じ名前が直下にあれば直下を優先。`paper/` 以下は Paper 専用なので取り込みません。`--no-data` ならマップは除きます）。
+復元（`to-world`）すると、普通のクライアントが読む位置に戻ります。
+
+サーバーからコピーするときは、`data/` と `dimensions/minecraft/overworld/data/` も、含めてください。
+
 ## 統一ファイル（`.worldtext`）
 
 テキスト形式のフォルダを 1 つにまとめて受け渡すときの形です。**中身は、このフォルダ全体（`world.json`、`level.snbt`、`dimensions/…`）を zip にしたものです。**

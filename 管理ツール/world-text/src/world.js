@@ -230,7 +230,14 @@ function exportWorld(worldDir, textDir, opts = {}) {
 
   // data/ は、ワールドを開くのに必要なファイルを含む（26.x では world_gen_settings.dat。無いとクライアントが
   // 「Overworld settings missing」で開けない）。--no-data で除くのは、容量の大きいマップだけ。
-  for (const f of listDatFiles(path.join(worldDir, 'data'))) {
+  const dataFiles = listDatFiles(path.join(worldDir, 'data'));
+  // Paper(26.x)は、オーバーワールドのデータを dimensions/minecraft/overworld/data/ に置く。普通のクライアントは
+  // ワールド直下の data/ を読むので、直下に無いファイルだけを、直下の data/ として取り込む（paper/ 以下は Paper 専用なので除く）。
+  const have = new Set(dataFiles.map((f) => f.rel));
+  for (const f of listDatFiles(path.join(worldDir, 'dimensions', 'minecraft', 'overworld', 'data'))) {
+    if (!have.has(f.rel) && !f.rel.startsWith('paper/')) dataFiles.push(f);
+  }
+  for (const f of dataFiles) {
     if (opts.data === false && isMapFile(f.rel)) continue;
     const t = nbt.parse(fs.readFileSync(f.full)).tag;
     writeFile(path.join(textDir, 'data', f.rel.replace(/\.dat$/, '.snbt')), snbt.stringify(t, true) + '\n');

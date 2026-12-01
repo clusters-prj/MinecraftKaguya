@@ -551,3 +551,33 @@ test('--no-data は、マップだけを除く（world_gen_settings などは含
   assert.ok(fs.existsSync(path.join(dir, 'restored/data/minecraft/world_gen_settings.dat')));
   assert.ok(!fs.existsSync(path.join(dir, 'restored/data/map_5.dat')));
 });
+
+test('Paper(26.x)の配置: オーバーワールドの dimensions/.../data から、直下の data/ に足りないものを取り込む', () => {
+  const { buildWorld } = require('./helpers');
+  const zlib = require('zlib');
+  const dir = tmp();
+  const w = path.join(dir, 'world');
+  buildWorld(w); // 直下の data/scoreboard.dat は、ある
+  const put = (rel, v) => {
+    const f = path.join(w, rel);
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, zlib.gzipSync(nbt.serialize(nbt.compound(new Map([['v', nbt.tag('int', v)]])), '')));
+  };
+  const ow = 'dimensions/minecraft/overworld/data';
+  put('data/minecraft/scoreboard.dat', 9);          // 実際の 26.x と同じ置き場所（直下の data/minecraft/）
+  put(ow + '/minecraft/world_gen_settings.dat', 1); // 直下に無い → 取り込む
+  put(ow + '/minecraft/scoreboard.dat', 2);         // 直下にもある → 直下を優先（上書きしない）
+  put(ow + '/paper/internal.dat', 3);               // Paper 専用 → 除く
+  put(ow + '/minecraft/maps/9.dat', 4);             // マップ → --no-data で除く
+  quiet(() => exportWorld(w, path.join(dir, 'text'), { data: false }));
+  const t = (rel) => path.join(dir, 'text/data', rel);
+  assert.ok(fs.existsSync(t('minecraft/world_gen_settings.snbt')), 'world_gen_settings を取り込む');
+  assert.ok(fs.existsSync(t('scoreboard.snbt')), '直下の旧形式の data は、そのまま');
+  // 直下に同じ名前（minecraft/scoreboard）があるので、オーバーワールド側（値2）ではなく、直下（値9）が残る
+  assert.match(fs.readFileSync(t('minecraft/scoreboard.snbt'), 'utf8'), /v: 9\b/, '直下を優先する');
+  assert.ok(!fs.existsSync(t('paper/internal.snbt')), 'Paper 専用は除く');
+  assert.ok(!fs.existsSync(t('minecraft/maps/9.snbt')), 'マップは除く');
+  // 復元すると、普通のクライアントが読む位置（直下の data/minecraft/）に戻る
+  quiet(() => importWorld(path.join(dir, 'text'), path.join(dir, 'restored')));
+  assert.ok(fs.existsSync(path.join(dir, 'restored/data/minecraft/world_gen_settings.dat')));
+});
