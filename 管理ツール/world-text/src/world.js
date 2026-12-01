@@ -239,6 +239,7 @@ function exportWorld(worldDir, textDir, opts = {}) {
   }
   for (const f of dataFiles) {
     if (opts.data === false && isMapFile(f.rel)) continue;
+    if (!opts.keepPlayer && /(^|\/)scoreboard\.dat$/.test(f.rel)) continue; // プレイヤー名を含むので既定では除く
     const t = nbt.parse(fs.readFileSync(f.full)).tag;
     writeFile(path.join(textDir, 'data', f.rel.replace(/\.dat$/, '.snbt')), snbt.stringify(t, true) + '\n');
   }

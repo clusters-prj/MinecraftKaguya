@@ -107,7 +107,7 @@ test('ワールド → テキスト: ブロックが元データと一致し、�
   assert.strictEqual(only.entitiesOnly, true);
   // 個人情報(Player)は出ない
   assert.ok(!fs.readFileSync(path.join(dir, 'text/level.snbt'), 'utf8').includes('Player'));
-  assert.ok(fs.existsSync(path.join(dir, 'text/data/scoreboard.snbt')));
+  assert.ok(!fs.existsSync(path.join(dir, 'text/data/scoreboard.snbt')), 'スコアボードは既定で除く');
 });
 
 test('往復: ワールド → テキスト → ワールド → テキスト が完全一致する', () => {

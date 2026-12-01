@@ -540,7 +540,8 @@ test('--no-data は、マップだけを除く（world_gen_settings などは含
   quiet(() => exportWorld(w, path.join(dir, 'nodata'), { data: false }));
   const has = (rel) => fs.existsSync(path.join(dir, 'nodata/data', rel));
   assert.ok(has('minecraft/world_gen_settings.snbt'), 'world_gen_settings は含める');
-  assert.ok(has('scoreboard.snbt'), 'マップ以外は含める');
+  assert.ok(!has('scoreboard.snbt'), 'スコアボードはプレイヤー名を含むので既定で除く');
+  assert.ok(has('minecraft/world_gen_settings.snbt'), 'マップ以外は含める');
   assert.ok(!has('map_5.snbt') && !has('minecraft/maps/7.snbt'), 'マップは除く');
   assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'nodata/world.json'), 'utf8')).noData, true);
   // --no-data なしなら、マップも含める
@@ -572,9 +573,10 @@ test('Paper(26.x)の配置: オーバーワールドの dimensions/.../data か�
   quiet(() => exportWorld(w, path.join(dir, 'text'), { data: false }));
   const t = (rel) => path.join(dir, 'text/data', rel);
   assert.ok(fs.existsSync(t('minecraft/world_gen_settings.snbt')), 'world_gen_settings を取り込む');
-  assert.ok(fs.existsSync(t('scoreboard.snbt')), '直下の旧形式の data は、そのまま');
+  assert.ok(!fs.existsSync(t('scoreboard.snbt')), 'スコアボードは除く');
   // 直下に同じ名前（minecraft/scoreboard）があるので、オーバーワールド側（値2）ではなく、直下（値9）が残る
-  assert.match(fs.readFileSync(t('minecraft/scoreboard.snbt'), 'utf8'), /v: 9\b/, '直下を優先する');
+  quiet(() => exportWorld(w, path.join(dir, 'kp'), { data: false, keepPlayer: true }));
+  assert.match(fs.readFileSync(path.join(dir, 'kp/data/minecraft/scoreboard.snbt'), 'utf8'), /v: 9\b/, '--keep-player なら含め、直下を優先する');
   assert.ok(!fs.existsSync(t('paper/internal.snbt')), 'Paper 専用は除く');
   assert.ok(!fs.existsSync(t('minecraft/maps/9.snbt')), 'マップは除く');
   // 復元すると、普通のクライアントが読む位置（直下の data/minecraft/）に戻る

@@ -36,7 +36,7 @@ node 管理ツール/world-text/cli.js verify <ワールドフォルダ> <テキ
 | `--z <最小..最大>` | 同上 | Z範囲。書き方は `--x` と同じ |
 | `--no-entities` | to-text | エンティティ（`entities/`）を含めない |
 | `--no-data` | to-text | マップ（Java 版は `data/` 内の `map_*.dat` など、統合版は `map_*`）を含めない。`data/` のそれ以外のファイル（26.x の `world_gen_settings.dat` など、ワールドを開くのに必要なもの）は常に含める |
-| `--keep-player` | to-text | プレイヤーデータを残す（Java 版は `level.dat` の `Player`、統合版は `~local_player` と `player_*`）。既定は個人情報なので除く |
+| `--keep-player` | to-text | プレイヤーデータを残す（Java 版は `level.dat` の `Player`、統合版は `~local_player` と `player_*`）と、スコアボード（`scoreboard.dat`。プレイヤー名を含む）。既定は個人情報なので除く |
 | `--layout legacy\|dimensions` | to-world | ワールドフォルダの配置（Java 版）。省略時は `world.json` の記録どおり |
 | `--no-compress` | to-world | LevelDB を無圧縮で書く（統合版）。既定は実機と同じ raw deflate |
 | `--force` | to-text / to-world | 空でない出力先にも書く |

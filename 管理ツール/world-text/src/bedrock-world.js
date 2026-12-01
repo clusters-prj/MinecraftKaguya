@@ -70,7 +70,7 @@ function miscFileName(key) {
 
 const isPlayerKey = (key) => {
   const s = key.toString('latin1');
-  return s === '~local_player' || s.startsWith('player_');
+  return s === '~local_player' || s.startsWith('player_') || s === 'scoreboard'; // scoreboard はプレイヤー名を含む
 };
 
 function miscToObject(e) {
