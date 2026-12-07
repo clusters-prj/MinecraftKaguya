@@ -1,0 +1,272 @@
+'use strict';
+// ブロックステートの Java版 ⇔ 統合版 の変換。
+//
+// 方針:
+//  * 変換できるのは「規則を持っている系統」だけ。規則の無いプロパティが残るブロックは、推測で変換せず「変換不能」として返す。
+//    （向きの数値など、版でずれていると建物が回転・反転してしまうものを、黙って間違えないため）
+//  * 統合版側の状態は、カタログ（mappings/bedrock-blocks.json）にある既定の状態を土台に、変換できたプロパティだけを上書きして作る。
+//    統合版はすべてのプロパティを持つ状態が正しい形のため。
+//  * Java版側の状態は、変換できたプロパティだけを書く。書かなかったプロパティはゲームが既定値で補う。
+//  * waterlogged は統合版では「2枚目のブロック層（水）」なので、ここでは水の有無（water）として受け渡す。チャンク側で層にする。
+const path = require('path');
+const { parseJava, formatJava, parseBedrock, formatBedrock } = require('./state');
+
+const MAPPINGS = path.join(__dirname, '..', '..', 'mappings');
+const load = (f) => require(path.join(MAPPINGS, f));
+
+const FD = { down: 0, up: 1, north: 2, south: 3, west: 4, east: 5 }; // 統合版 facing_direction
+const FD_INV = Object.fromEntries(Object.entries(FD).map(([k, v]) => [v, k]));
+const STAIR_DIR = { east: 0, west: 1, south: 2, north: 3 }; // 統合版 weirdo_direction
+const STAIR_DIR_INV = Object.fromEntries(Object.entries(STAIR_DIR).map(([k, v]) => [v, k]));
+const CARDINAL = new Set(['north', 'south', 'east', 'west']);
+const WALL_TO_B = { none: 'none', low: 'short', tall: 'tall' };
+const WALL_TO_J = { none: 'none', short: 'low', tall: 'tall' };
+const jbool = (b) => (b ? 'true' : 'false');
+
+/** 同じ意味の真偽値プロパティ（名前だけが違う） */
+const boolGroup = (j, b) => ({
+  j: [j], b: [b],
+  toB: (p) => ({ [b]: p[j] === 'true' }),
+  toJ: (q) => ({ [j]: jbool(q[b]) }),
+});
+
+/** プロパティの系統。順に試し、使ったプロパティは後の系統から使えない */
+const GROUPS = [
+  { // 丸太・柱など
+    j: ['axis'], b: ['pillar_axis'],
+    toB: (p) => ({ pillar_axis: p.axis }),
+    toJ: (q) => ({ axis: q.pillar_axis }),
+  },
+  { // 階段。Javaの shape（角の形）は統合版では隣のブロックから決まるので捨てる（統合版 → Java は straight）
+    j: ['facing', 'half', 'shape'], b: ['weirdo_direction', 'upside_down_bit', 'minecraft:corner'],
+    toB: (p) => ({ weirdo_direction: STAIR_DIR[p.facing], upside_down_bit: p.half === 'top', 'minecraft:corner': 'none' }),
+    toJ: (q) => ({ facing: STAIR_DIR_INV[q.weirdo_direction], half: q.upside_down_bit ? 'top' : 'bottom', shape: 'straight' }),
+    ok: (p) => p.facing in STAIR_DIR,
+  },
+  { // 6方向（ピストン・ホッパー・樽など）
+    j: ['facing'], b: ['facing_direction'],
+    toB: (p) => ({ facing_direction: FD[p.facing] }),
+    toJ: (q) => ({ facing: FD_INV[q.facing_direction] }),
+    ok: (p) => p.facing in FD,
+  },
+  { // 4方向（かまど・金床・チェストなど）。cardinal_direction が「ブロックの正面」か「置いた人の向き（逆）」かを確認できていないため、
+    // 既定では使わない（assumeCardinal を指定したときだけ「正面と同じ向き」とみなして変換する）
+    optIn: 'cardinal',
+    j: ['facing'], b: ['minecraft:cardinal_direction'],
+    toB: (p) => ({ 'minecraft:cardinal_direction': p.facing }),
+    toJ: (q) => ({ facing: q['minecraft:cardinal_direction'] }),
+    ok: (p) => CARDINAL.has(p.facing),
+  },
+  { // 柵・板ガラス・鉄格子のつながり
+    j: ['east', 'north', 'south', 'west'],
+    b: ['minecraft:connection_east', 'minecraft:connection_north', 'minecraft:connection_south', 'minecraft:connection_west'],
+    toB: (p) => ({
+      'minecraft:connection_east': p.east === 'true', 'minecraft:connection_north': p.north === 'true',
+      'minecraft:connection_south': p.south === 'true', 'minecraft:connection_west': p.west === 'true',
+    }),
+    toJ: (q) => ({
+      east: jbool(q['minecraft:connection_east']), north: jbool(q['minecraft:connection_north']),
+      south: jbool(q['minecraft:connection_south']), west: jbool(q['minecraft:connection_west']),
+    }),
+  },
+  { // 壁
+    j: ['east', 'north', 'south', 'west', 'up'],
+    b: ['wall_connection_type_east', 'wall_connection_type_north', 'wall_connection_type_south', 'wall_connection_type_west', 'wall_post_bit'],
+    toB: (p) => ({
+      wall_connection_type_east: WALL_TO_B[p.east], wall_connection_type_north: WALL_TO_B[p.north],
+      wall_connection_type_south: WALL_TO_B[p.south], wall_connection_type_west: WALL_TO_B[p.west],
+      wall_post_bit: p.up === 'true',
+    }),
+    toJ: (q) => ({
+      east: WALL_TO_J[q.wall_connection_type_east], north: WALL_TO_J[q.wall_connection_type_north],
+      south: WALL_TO_J[q.wall_connection_type_south], west: WALL_TO_J[q.wall_connection_type_west],
+      up: jbool(q.wall_post_bit),
+    }),
+    ok: (p) => ['east', 'north', 'south', 'west'].every((k) => p[k] in WALL_TO_B),
+  },
+  { // 液体の深さ
+    j: ['level'], b: ['liquid_depth'],
+    toB: (p) => ({ liquid_depth: Number(p.level) }),
+    toJ: (q) => ({ level: String(q.liquid_depth) }),
+  },
+  { // 背の高い植物の上下
+    j: ['half'], b: ['upper_block_bit'],
+    toB: (p) => ({ upper_block_bit: p.half === 'upper' }),
+    toJ: (q) => ({ half: q.upper_block_bit ? 'upper' : 'lower' }),
+    ok: (p) => p.half === 'upper' || p.half === 'lower',
+  },
+  { // ホッパーの有効・無効（統合版 toggle_bit は「無効」のとき true）
+    j: ['enabled'], b: ['toggle_bit'],
+    toB: (p) => ({ toggle_bit: p.enabled !== 'true' }),
+    toJ: (q) => ({ enabled: jbool(!q.toggle_bit) }),
+  },
+  { // ろうそくの数（Javaは1〜4、統合版は0〜3）
+    j: ['candles'], b: ['candles'],
+    toB: (p) => ({ candles: Number(p.candles) - 1 }),
+    toJ: (q) => ({ candles: String(q.candles + 1) }),
+  },
+  { // 葉。Java の distance は統合版に無い。復元するときは、すぐ枯れないよう 1 を入れる（隣の更新でゲームが直す）
+    j: ['persistent'], b: ['persistent_bit'],
+    toB: (p) => ({ persistent_bit: p.persistent === 'true' }),
+    toJ: (q) => (q.persistent_bit ? { persistent: 'true' } : { persistent: 'false', distance: '1' }),
+  },
+  boolGroup('open', 'open_bit'),
+  boolGroup('powered', 'powered_bit'),
+  boolGroup('triggered', 'triggered_bit'),
+  boolGroup('conditional', 'conditional_bit'),
+  boolGroup('in_wall', 'in_wall_bit'),
+  boolGroup('attached', 'attached_bit'),
+  boolGroup('lit', 'lit'),
+  boolGroup('hanging', 'hanging'),
+  { j: ['age'], b: ['age'], toB: (p) => ({ age: Number(p.age) }), toJ: (q) => ({ age: String(q.age) }) },
+  { j: ['bites'], b: ['bite_counter'], toB: (p) => ({ bite_counter: Number(p.bites) }), toJ: (q) => ({ bites: String(q.bite_counter) }) },
+];
+
+/** 変換で捨ててよい Java 側のプロパティ（統合版には無く、ゲームが計算し直すもの）: ブロック名の判定 → プロパティ名 */
+const IGNORABLE = [
+  [(n) => n.endsWith('_leaves'), ['distance']],
+  [(n) => ['minecraft:grass_block', 'minecraft:podzol', 'minecraft:mycelium'].includes(n), ['snowy']],
+];
+
+/** 統合版で、別のブロックになる「点灯」版（Java は lit プロパティ） */
+const LIT_BLOCKS = ['furnace', 'blast_furnace', 'smoker', 'redstone_ore', 'deepslate_redstone_ore', 'redstone_lamp'];
+
+const BEDROCK_ALIASES = { 'minecraft:flowing_water': 'minecraft:water', 'minecraft:flowing_lava': 'minecraft:lava' };
+
+function createConverter(opts = {}) {
+  const bedrock = opts.bedrock || load('bedrock-blocks.json');
+  const javaCatalog = (opts.java || load('java-blocks.json')).blocks;
+  const renames = opts.names || load('block-names.json');
+  const defaults = bedrock.blocks;
+  const version = bedrock.stateVersion;
+  const toB = new Map(Object.entries(renames).filter(([k]) => !k.startsWith('_')));
+  const toJ = new Map([...toB].map(([j, b]) => [b, j]));
+
+  const javaIgnorable = (name) => new Set(IGNORABLE.filter(([f]) => f(name)).flatMap(([, ks]) => ks));
+
+  /** Java版の名前（と state）→ 統合版のブロック名。変換先が無ければ null */
+  function bedrockName(name, props) {
+    let n = toB.get(name) || name;
+    if (name.endsWith('_slab') && props.type === 'double') n = n.replace(/_slab$/, '_double_slab');
+    const base = name.replace(/^minecraft:/, '');
+    if (LIT_BLOCKS.includes(base) && props.lit === 'true' && defaults[`minecraft:lit_${base}`]) n = `minecraft:lit_${base}`;
+    return defaults[n] ? n : null;
+  }
+
+  function javaToBedrock(javaState) {
+    const { name, props } = parseJava(javaState);
+    const left = { ...props };
+    const take = (k) => { const v = left[k]; delete left[k]; return v; };
+    let water = false;
+    if (left.waterlogged !== undefined) water = take('waterlogged') === 'true';
+
+    // 名前が特別なもの
+    let bname;
+    let state;
+    if (name === 'minecraft:snow') { // 雪（積雪の層数）
+      bname = 'minecraft:snow_layer';
+      state = { ...defaults[bname], height: Number(take('layers')) - 1 };
+    } else if (name === 'minecraft:light') { // 光源ブロック
+      bname = `minecraft:light_block_${take('level')}`;
+      state = { ...(defaults[bname] || {}) };
+      if (!defaults[bname]) return { ok: false, reason: `統合版に ${bname} がありません` };
+    } else {
+      bname = bedrockName(name, props);
+      if (!bname) return { ok: false, reason: `統合版に対応するブロックがありません: ${name}` };
+      state = { ...defaults[bname] };
+      if (name.endsWith('_slab')) {
+        const type = take('type');
+        if (type !== 'double') state['minecraft:vertical_half'] = type; // bottom / top
+      }
+      if (LIT_BLOCKS.includes(name.replace(/^minecraft:/, '')) && !('lit' in state)) take('lit'); // 点灯は別のブロック名（lit_…）で表す
+      if (name === 'minecraft:chest' || name === 'minecraft:trapped_chest') take('type'); // 大きいチェストの左右は、ブロックエンティティ側の情報
+      for (const k of javaIgnorable(name)) delete left[k];
+
+      for (const g of GROUPS) {
+        if (g.optIn === 'cardinal' && !opts.assumeCardinal) continue;
+        if (!g.j.every((k) => k in left) || !g.b.every((k) => k in state)) continue;
+        if (g.ok && !g.ok(left)) continue;
+        Object.assign(state, g.toB(left));
+        for (const k of g.j) delete left[k];
+      }
+    }
+    const rest = Object.keys(left);
+    if (rest.length) return { ok: false, reason: `${name} の変換規則がありません（プロパティ: ${rest.join(', ')}）` };
+    return { ok: true, state: formatBedrock(bname, state, version), water };
+  }
+
+  /** 統合版の state（と、同じセルの2枚目の層が水か）→ Java版の state */
+  function bedrockToJava(bedrockState, ctx = {}) {
+    const parsed = parseBedrock(bedrockState);
+    if (!parsed) return { ok: false, reason: `読めないブロックステートです: ${bedrockState}` };
+    let { name } = parsed;
+    const q = { ...parsed.props };
+    let jname;
+    const extra = {};
+    name = BEDROCK_ALIASES[name] || name;
+
+    const light = /^minecraft:light_block_(\d+)$/.exec(name);
+    if (name === 'minecraft:snow_layer') {
+      jname = 'minecraft:snow';
+      extra.layers = String(q.height + 1);
+      delete q.height; delete q.covered_bit;
+    } else if (light) {
+      jname = 'minecraft:light';
+      extra.level = light[1];
+    } else {
+      let b = name;
+      const dbl = /^(.*)_double_slab$/.exec(b);
+      if (dbl) { b = `${dbl[1]}_slab`; extra.type = 'double'; delete q['minecraft:vertical_half']; }
+      jname = toJ.get(b) || b;
+      const lit = /^minecraft:lit_(.*)$/.exec(jname);
+      if (lit && LIT_BLOCKS.includes(lit[1])) { jname = `minecraft:${lit[1]}`; extra.lit = 'true'; }
+      else if (LIT_BLOCKS.includes(jname.replace(/^minecraft:/, ''))) extra.lit = 'false';
+      if (!javaCatalog[jname]) return { ok: false, reason: `Java版に対応するブロックがありません: ${name}` };
+      if (jname.endsWith('_slab') && !dbl && 'minecraft:vertical_half' in q) {
+        extra.type = q['minecraft:vertical_half'];
+        delete q['minecraft:vertical_half'];
+      }
+      // 統合版側で、このブロックが持つプロパティ（既定の状態）に対して系統を当てる
+      for (const g of GROUPS) {
+        if (g.optIn === 'cardinal' && !opts.assumeCardinal) continue;
+        if (!g.b.every((k) => k in q)) continue;
+        const out = g.toJ(q);
+        if (Object.values(out).some((v) => v === undefined || v === 'undefined')) continue; // 値の対応が無い（規則の範囲外）
+        Object.assign(extra, out);
+        for (const k of g.b) delete q[k];
+      }
+    }
+    // 変換されなかった統合版のプロパティは、既定値のままなら捨てる。違う値なら変換不能
+    const own = defaults[name] || {};
+    const rest = Object.keys(q).filter((k) => q[k] !== own[k]);
+    if (rest.length) return { ok: false, reason: `${name} の変換規則がありません（プロパティ: ${rest.join(', ')}）` };
+
+    const known = javaProps(jname);
+    for (const k of Object.keys(extra)) if (!(k in known)) delete extra[k]; // このJavaブロックに無いプロパティは書かない
+    if ('waterlogged' in known) extra.waterlogged = ctx.water ? 'true' : 'false';
+    return { ok: true, state: formatJava(jname, extra) };
+  }
+
+  function javaProps(jname) { return javaCatalog[jname] || {}; }
+
+  const cacheB = new Map();
+  const cacheJ = new Map();
+  return {
+    stateVersion: version,
+    /** 統合版の、プロパティを既定値にしたブロックの状態文字列（空気・水など） */
+    bedrockPlain(name, props = {}) {
+      return formatBedrock(name, { ...(defaults[name] || {}), ...props }, version);
+    },
+    toBedrock(s) {
+      if (!cacheB.has(s)) cacheB.set(s, javaToBedrock(s));
+      return cacheB.get(s);
+    },
+    toJava(s, water) {
+      const key = water ? `~${s}` : s;
+      if (!cacheJ.has(key)) cacheJ.set(key, bedrockToJava(s, { water }));
+      return cacheJ.get(key);
+    },
+  };
+}
+
+module.exports = { createConverter };
