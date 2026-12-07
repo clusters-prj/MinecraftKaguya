@@ -2,6 +2,7 @@
 'use strict';
 const { exportWorld, importWorld, validateText, normalizeText, verify } = require('./src/world');
 const { buildRange, describe, rangeFromMeta } = require('./src/range');
+const { convertText, formatReport } = require('./src/convert');
 const fs = require('fs');
 const path = require('path');
 
@@ -14,6 +15,16 @@ const USAGE = `world-text — Minecraft(Java版・Bedrock版)のワールド ⇔
   node cli.js validate <テキストフォルダ>
   node cli.js verify   <ワールドフォルダ> <テキストフォルダ> [オプション]
   node cli.js normalize <テキストフォルダ>
+  node cli.js convert  <元のテキストフォルダ> <出力テキストフォルダ> --to <java|bedrock> --base <出力する版のテキストフォルダ> [オプション]
+
+convert: テキスト形式のワールドを、もう一方の版（Java版 ⇔ 統合版）のテキスト形式に変換します。ブロックとバイオームだけを変換し、
+         ブロックエンティティ・エンティティは引き継ぎません（件数を報告します）。変換表にないブロックは、既定ではエラーにして何も書きません。
+  --to <java|bedrock>     出力する版
+  --base <フォルダ>       出力する版の既存のテキストフォルダ。world.json・level.snbt・data/ などをここから借りる（必須）
+  --on-unmapped <error|air|keep>  変換できないブロックの扱い。error=中止（既定） / air=空気に置き換え / keep=元の名前のまま残す
+  --assume-cardinal       4方向の向き（かまど・金床など）を「正面と同じ向き」とみなして変換する（実機で未確認のため、既定は変換不能）
+  --dry-run               何も書かず、変換できるかの報告だけを出す
+  --force                 出力先が空でなくても書き込む
 
 to-text のオプション:
   --dimension <id>   このディメンションだけ変換する (例: minecraft:overworld)。複数回指定可。world.json に記録され、次回以降の既定になる
@@ -51,6 +62,11 @@ function parseArgs(argv) {
     else if (a === '--no-data') opts.data = false;
     else if (a === '--keep-player') opts.keepPlayer = true;
     else if (a === '--no-compress') opts.compress = false;
+    else if (a === '--to') opts.to = argv[++i];
+    else if (a === '--base') opts.base = argv[++i];
+    else if (a === '--on-unmapped') opts.onUnmapped = argv[++i];
+    else if (a === '--assume-cardinal') opts.assumeCardinal = true;
+    else if (a === '--dry-run') opts.dryRun = true;
     else if (a === '--force') opts.force = true;
     else if (a === '-h' || a === '--help') opts.help = true;
     else if (a.startsWith('--')) throw new Error('不明なオプション: ' + a);
@@ -109,6 +125,19 @@ function main() {
       console.log(`テキスト → ワールド: ${a} → ${b}`);
       const stats = importWorld(a, b, opts);
       console.log(`完了 (${Object.values(stats).reduce((x, y) => x + y, 0)} チャンク)`);
+      break;
+    }
+    case 'convert': {
+      need(2);
+      console.log(`${opts.dryRun ? '（試し実行）' : ''}テキストの版変換: ${a} → ${b} (${opts.to || '?'} 版へ)`);
+      try {
+        const report = convertText(a, b, opts);
+        formatReport(report).forEach((l) => console.log(l));
+        console.log(opts.dryRun ? '試し実行を終えました（何も書いていません）' : `完了: ${b}`);
+      } catch (e) {
+        if (e.report) formatReport(e.report).forEach((l) => console.error(l));
+        throw e;
+      }
       break;
     }
     case 'validate': {
