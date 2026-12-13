@@ -306,6 +306,17 @@ function furnace(t, drop, id) {
 }
 const isShulker = (id) => id === 'minecraft:shulker_box' || /^minecraft:[a-z_]+_shulker_box$/.test(id);
 
+/** 飾り壺: 4面の陶片（Java は [back, left, right, front] の順。統合版も同じ順と予想）と、入れたアイテム。陶片が無い面は、レンガ */
+function decoratedPotToBedrock(t, drop) {
+  const sherds = [0, 1, 2, 3].map((i) => {
+    const s = listTags(t.value.get('sherds'))[i];
+    return q(s && s.type === 'string' ? s.value : 'minecraft:brick');
+  });
+  const item = t.value.get('item');
+  const it = item && item.type === 'compound' ? javaItemToBedrock(item.value, null, drop) : null;
+  return `{BlockEntityVersion:0,animation:0b,id:"DecoratedPot",${it ? `item:${it},` : ''}sherds:[${sherds.join(',')}]}`;
+}
+
 /** コマンドブロック。種類（衝撃・繰り返し・チェーン）と、条件つきかは、ブロックの状態から。命令・名前・「常にアクティブ」は、ブロックエンティティから */
 function commandBlockToBedrock(t, javaState) {
   const m = /^minecraft:(chain_|repeating_)?command_block(?:\[(.*)\])?$/.exec(javaState || '');
@@ -327,6 +338,7 @@ function javaBlockEntityToBedrock(be, drop, javaState) {
   if (id === 'minecraft:sign') return javaSignToBedrock(be.nbt);
   if (id === 'minecraft:hanging_sign') return javaSignToBedrock(be.nbt, 'HangingSign');
   if (id === 'minecraft:command_block') return commandBlockToBedrock(t, javaState);
+  if (id === 'minecraft:decorated_pot') return decoratedPotToBedrock(t, drop);
   if (id === 'minecraft:banner') return bannerToBedrock(t, javaState);
   if (CONTAINERS[id]) return CONTAINERS[id](t, drop);
   if (isShulker(id)) return `{BlockEntityVersion:0,Findable:0b,Items:${slottedItems(t, drop)},facing:1b,id:"ShulkerBox"}`;

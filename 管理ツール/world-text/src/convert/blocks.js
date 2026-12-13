@@ -238,6 +238,13 @@ const GROUPS = [
     toB: (p) => ({ multi_face_direction_bits: Object.keys(FACE_BITS).reduce((s, k) => s + (p[k] === 'true' ? FACE_BITS[k] : 0), 0) }),
     toJ: (q) => Object.fromEntries(Object.keys(FACE_BITS).map((k) => [k, jbool(q.multi_face_direction_bits & FACE_BITS[k])])),
   },
+  { // 飾り壺（向きは砥石などと同じ表。予想。cracked は統合版に無い）
+    only: (n) => n === 'minecraft:decorated_pot',
+    j: ['facing'], b: ['direction'],
+    toB: (p) => ({ direction: DIR4[p.facing] }),
+    toJ: (q) => ({ facing: DIR4_INV[q.direction] }),
+    ok: (p) => p.facing in DIR4,
+  },
   { // 機織り機（向きは砥石などと同じ表。予想）
     only: (n) => n === 'minecraft:loom',
     j: ['facing'], b: ['direction'],
@@ -376,6 +383,7 @@ const IGNORABLE = [
   [(n) => n === 'minecraft:campfire' || n === 'minecraft:soul_campfire', ['signal_fire']], // 統合版に無い（干し草の上の煙）
   [(n) => n === 'minecraft:lectern', ['has_book']], // 本は、統合版ではブロックエンティティ側
   [(n) => n.endsWith('shulker_box'), ['facing']], // 統合版のシュルカーボックスは、向きをブロックエンティティ側に持つ
+  [(n) => n === 'minecraft:decorated_pot', ['cracked']], // 統合版に無い
   [(n) => n === 'minecraft:note_block', ['instrument', 'note', 'powered']], // 統合版の音符ブロックはプロパティを持たない（音は、ブロックエンティティ側）
 ];
 

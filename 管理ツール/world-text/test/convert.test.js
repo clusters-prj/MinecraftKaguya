@@ -80,7 +80,7 @@ test('ブロック: 雪・光・点灯したかまど・水・壁・柵', () => 
 
 test('ブロック: 規則が無いものは推測せず変換不能になる', () => {
   for (const s of [
-    'minecraft:decorated_pot[cracked=false,facing=north,waterlogged=false]',
+    'minecraft:scaffolding[bottom=false,distance=0,waterlogged=false]',
     'minecraft:player_head[rotation=0]',
     'minecraft:repeater[delay=1,facing=north,locked=false,powered=false]',
   ]) {
@@ -343,6 +343,20 @@ test('吊り看板・コマンドブロック: 実機（統合版 1.26.62）の�
   assert.match(javaBlockEntityToBedrock({ pos: [0, 0, 0], nbt: cb }, () => {}, 'minecraft:chain_command_block[conditional=false,facing=south]'), /LPCommandMode:2/);
 });
 
+test('飾り壺: ブロックの向き（予想）と、ブロックエンティティ（実機の形）', () => {
+  const { javaBlockEntityToBedrock } = require('../src/convert/blockentity');
+  const pot = conv.toBedrock('minecraft:decorated_pot[cracked=false,facing=north,waterlogged=false]');
+  assert.strictEqual(parseBedrock(pot.state).name, 'minecraft:decorated_pot');
+  assert.deepStrictEqual(parseBedrock(pot.state).props, { direction: 2 });
+  assert.strictEqual(conv.toJava(pot.state, false).state, 'minecraft:decorated_pot[facing=north,waterlogged=false]');
+  // 実機（陶片4つと、りんご）と同じ形
+  assert.strictEqual(javaBlockEntityToBedrock({ pos: [0, 0, 0], nbt: '{components:{},id:"minecraft:decorated_pot",item:{count:1,id:"minecraft:apple"},keepPacked:0b,sherds:["minecraft:burn_pottery_sherd","minecraft:friend_pottery_sherd","minecraft:danger_pottery_sherd","minecraft:prize_pottery_sherd"]}' }, () => {}),
+    '{BlockEntityVersion:0,animation:0b,id:"DecoratedPot",item:{Count:1b,Damage:0s,Name:"minecraft:apple",WasPickedUp:0b},sherds:["minecraft:burn_pottery_sherd","minecraft:friend_pottery_sherd","minecraft:danger_pottery_sherd","minecraft:prize_pottery_sherd"]}');
+  // 陶片が無い壺は、4面ともレンガ。アイテムが無ければ item は書かない
+  assert.strictEqual(javaBlockEntityToBedrock({ pos: [0, 0, 0], nbt: '{components:{},id:"minecraft:decorated_pot",keepPacked:0b}' }, () => {}),
+    '{BlockEntityVersion:0,animation:0b,id:"DecoratedPot",sherds:["minecraft:brick","minecraft:brick","minecraft:brick","minecraft:brick"]}');
+});
+
 test('チャンク: 統合版のドアの下半分に、真上の上半分のちょうつがいを写す', () => {
   const { fixDoorHinges } = require('../src/convert/chunks');
   const door = (hinge, upper) => `minecraft:wooden_door[door_hinge_bit=${hinge},minecraft:cardinal_direction="north",open_bit=false,upper_block_bit=${upper}]@1`;
@@ -369,6 +383,7 @@ function normalize(state) {
   if (p.name.endsWith('_leaves')) delete p.props.distance;
   if (p.name.endsWith('_trapdoor') || p.name.endsWith('_fence_gate')) delete p.props.powered; // 統合版に powered は無い
   if (p.name.endsWith('shulker_box')) delete p.props.facing; // 向きは、統合版ではブロックエンティティ側
+  if (p.name === 'minecraft:decorated_pot') delete p.props.cracked;
   if (p.name === 'minecraft:note_block') p.props = {}; // 音の高さ・楽器は、統合版ではブロックエンティティ側（捨てる）
   if (p.name === 'minecraft:vine') delete p.props.up; // 統合版のツタに、上向きは無い
   if (p.name.endsWith('_banner')) p.name = p.name.replace(/^minecraft:[a-z_]+?_(wall_)?banner$/, (m, w) => `minecraft:white_${w || ''}banner`); // 旗の色は、ブロックエンティティ側（チャンクの変換で戻す）
@@ -530,7 +545,7 @@ test('フォルダ変換: 変換できないブロックは、既定では何も
   const bbase = path.join(root, 'bbase');
   const bout = path.join(root, 'bout');
   const orig = makeJavaText(jdir);
-  orig.sections.find((s) => s.y === 0).blocks.palette[1] = 'minecraft:decorated_pot[cracked=false,facing=north,waterlogged=false]';
+  orig.sections.find((s) => s.y === 0).blocks.palette[1] = 'minecraft:scaffolding[bottom=false,distance=0,waterlogged=false]';
   fs.writeFileSync(path.join(jdir, 'dimensions/minecraft/overworld/chunks/r.0.0/c.0.0.json'), JSON.stringify(orig));
   makeBedrockBase(bbase);
 
