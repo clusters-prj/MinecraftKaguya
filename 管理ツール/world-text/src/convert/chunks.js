@@ -224,6 +224,7 @@ function javaChunkToBedrock(text, ctx) {
     const here = cellBlock(be.pos);
     if (here === air) continue;
     if (id === 'minecraft:sign' && !/^minecraft:[a-z_]*(standing|wall)_sign/.test(here)) continue;
+    if (id === 'minecraft:hanging_sign' && !/_hanging_sign/.test(here)) continue;
     const nbt = javaBlockEntityToBedrock(be, (kind) => report.drop(kind), javaStateAt(be.pos));
     if (nbt === null) continue;
     carriedKeys.add(be.pos.join(','));

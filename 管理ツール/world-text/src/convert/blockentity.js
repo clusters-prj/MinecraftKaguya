@@ -38,7 +38,7 @@ function componentText(tag) {
 }
 
 /** Java の看板のブロックエンティティ → 統合版のブロックエンティティ（SNBT）。読めなければ null */
-function javaSignToBedrock(nbtText) {
+function javaSignToBedrock(nbtText, bedrockId = 'Sign') {
   let t;
   try { t = snbt.parse(nbtText); } catch { return null; }
   const side = (name) => {
@@ -57,7 +57,7 @@ function javaSignToBedrock(nbtText) {
     return `{FilteredText:"",HideGlowOutline:0b,IgnoreLighting:${glow}b,PersistFormatting:1b,SignTextColor:${color},Text:${q(lines.join('\n'))}}`;
   };
   const w = t.value.get('is_waxed');
-  return `{BackText:${side('back_text')},BlockEntityVersion:0,FrontText:${side('front_text')},IsWaxed:${w && Number(w.value) === 1 ? 1 : 0}b,id:"Sign"}`;
+  return `{BackText:${side('back_text')},BlockEntityVersion:0,FrontText:${side('front_text')},IsWaxed:${w && Number(w.value) === 1 ? 1 : 0}b,id:${q(bedrockId)}}`;
 }
 
 const nearestDye = (v) => {
@@ -306,6 +306,18 @@ function furnace(t, drop, id) {
 }
 const isShulker = (id) => id === 'minecraft:shulker_box' || /^minecraft:[a-z_]+_shulker_box$/.test(id);
 
+/** コマンドブロック。種類（衝撃・繰り返し・チェーン）と、条件つきかは、ブロックの状態から。命令・名前・「常にアクティブ」は、ブロックエンティティから */
+function commandBlockToBedrock(t, javaState) {
+  const m = /^minecraft:(chain_|repeating_)?command_block(?:\[(.*)\])?$/.exec(javaState || '');
+  if (!m) return null;
+  const mode = m[1] === 'repeating_' ? 1 : m[1] === 'chain_' ? 2 : 0;
+  const conditional = /(^|,)conditional=true(,|$)/.test(m[2] || '') ? 1 : 0;
+  const cmd = t.value.get('Command');
+  const cn = t.value.get('CustomName');
+  const auto = num(t, 'auto');
+  return `{BlockEntityVersion:0,Command:${q(cmd && cmd.type === 'string' ? cmd.value : '')},CustomName:${q(cn ? componentText(cn) : '')},ExecuteOnFirstTick:0b,LPCommandMode:${mode},LPCondionalMode:${conditional}b,LPRedstoneMode:${auto}b,LastExecution:0L,LastOutput:"",LastOutputIsRawMessage:0b,LastOutputParams:[],SuccessCount:${num(t, 'SuccessCount')},TickDelay:0,TrackOutput:${num(t, 'TrackOutput', 1)}b,Version:57,auto:${auto}b,conditionMet:${num(t, 'conditionMet')}b,id:"CommandBlock",powered:${num(t, 'powered')}b}`;
+}
+
 /** Java のブロックエンティティ（{pos, nbt}）→ 統合版の SNBT。対象外・読めないときは null。drop(kind) で、捨てたものを数える */
 function javaBlockEntityToBedrock(be, drop, javaState) {
   let t;
@@ -313,6 +325,8 @@ function javaBlockEntityToBedrock(be, drop, javaState) {
   const idTag = t.value.get('id');
   const id = idTag && idTag.value;
   if (id === 'minecraft:sign') return javaSignToBedrock(be.nbt);
+  if (id === 'minecraft:hanging_sign') return javaSignToBedrock(be.nbt, 'HangingSign');
+  if (id === 'minecraft:command_block') return commandBlockToBedrock(t, javaState);
   if (id === 'minecraft:banner') return bannerToBedrock(t, javaState);
   if (CONTAINERS[id]) return CONTAINERS[id](t, drop);
   if (isShulker(id)) return `{BlockEntityVersion:0,Findable:0b,Items:${slottedItems(t, drop)},facing:1b,id:"ShulkerBox"}`;

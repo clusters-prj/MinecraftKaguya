@@ -81,8 +81,8 @@ test('ブロック: 雪・光・点灯したかまど・水・壁・柵', () => 
 test('ブロック: 規則が無いものは推測せず変換不能になる', () => {
   for (const s of [
     'minecraft:decorated_pot[cracked=false,facing=north,waterlogged=false]',
-    'minecraft:oak_wall_hanging_sign[facing=north,waterlogged=false]',
-    'minecraft:oak_wall_hanging_sign[facing=south,waterlogged=false]',
+    'minecraft:player_head[rotation=0]',
+    'minecraft:repeater[delay=1,facing=north,locked=false,powered=false]',
   ]) {
     const r = conv.toBedrock(s);
     assert.strictEqual(r.ok, false, s);
@@ -315,6 +315,32 @@ test('ブロックエンティティ: 入れ物の中身が、実機（統合版
   assert.deepStrictEqual(dropped, []);
   conv1('{Items:[{Slot:0b,components:{profile:{name:"x"}},count:1,id:"minecraft:player_head"}],id:"minecraft:chest"}');
   assert.deepStrictEqual(dropped, ['アイテムの components profile']);
+});
+
+test('吊り看板・コマンドブロック: 実機（統合版 1.26.62）の形', () => {
+  const { javaBlockEntityToBedrock } = require('../src/convert/blockentity');
+  const props = (s) => parseBedrock(conv.toBedrock(s).state).props;
+  // 吊り看板のブロック: 天井用は hanging=true、壁用は hanging=false。名前は、どちらも ..._hanging_sign
+  const ceil = conv.toBedrock('minecraft:oak_hanging_sign[attached=false,rotation=0,waterlogged=false]');
+  assert.strictEqual(parseBedrock(ceil.state).name, 'minecraft:oak_hanging_sign');
+  assert.deepStrictEqual(parseBedrock(ceil.state).props, { attached_bit: false, facing_direction: 3, ground_sign_direction: 0, hanging: true });
+  const wall = conv.toBedrock('minecraft:oak_wall_hanging_sign[facing=south,waterlogged=false]');
+  assert.strictEqual(parseBedrock(wall.state).name, 'minecraft:oak_hanging_sign');
+  assert.deepStrictEqual(parseBedrock(wall.state).props, { attached_bit: false, facing_direction: 3, ground_sign_direction: 0, hanging: false });
+  assert.strictEqual(conv.toJava(wall.state, false).state, 'minecraft:oak_wall_hanging_sign[facing=south,waterlogged=false]'.replace(',waterlogged=false', ',waterlogged=false'));
+  assert.strictEqual(conv.toJava(ceil.state, false).state, 'minecraft:oak_hanging_sign[attached=false,rotation=0,waterlogged=false]');
+  assert.strictEqual(props('minecraft:birch_wall_hanging_sign[facing=east,waterlogged=false]').facing_direction, 5);
+  // 吊り看板の文字: id だけ HangingSign（形は看板と同じ）
+  const hs = javaBlockEntityToBedrock({ pos: [0, 0, 0], nbt: '{back_text:{color:"black",has_glowing_text:0b,messages:["","","",""]},front_text:{color:"black",has_glowing_text:0b,messages:["hehehe","","",""]},id:"minecraft:hanging_sign",is_waxed:0b}' }, () => {});
+  assert.strictEqual(hs, '{BackText:{FilteredText:"",HideGlowOutline:0b,IgnoreLighting:0b,PersistFormatting:1b,SignTextColor:-16777216,Text:"\\n\\n\\n"},BlockEntityVersion:0,FrontText:{FilteredText:"",HideGlowOutline:0b,IgnoreLighting:0b,PersistFormatting:1b,SignTextColor:-16777216,Text:"hehehe\\n\\n\\n"},IsWaxed:0b,id:"HangingSign"}');
+  // コマンドブロック: 実機のデータと同じ
+  const cb = '{Command:"say test",CustomName:"コマブロ名前だよ",LastExecution:0L,LastOutput:{text:""},SuccessCount:0,TrackOutput:1b,UpdateLastExecution:1b,auto:0b,components:{},conditionMet:0b,id:"minecraft:command_block",keepPacked:0b,powered:0b}';
+  assert.strictEqual(javaBlockEntityToBedrock({ pos: [0, 0, 0], nbt: cb }, () => {}, 'minecraft:command_block[conditional=false,facing=south]'),
+    '{BlockEntityVersion:0,Command:"say test",CustomName:"コマブロ名前だよ",ExecuteOnFirstTick:0b,LPCommandMode:0,LPCondionalMode:0b,LPRedstoneMode:0b,LastExecution:0L,LastOutput:"",LastOutputIsRawMessage:0b,LastOutputParams:[],SuccessCount:0,TickDelay:0,TrackOutput:1b,Version:57,auto:0b,conditionMet:0b,id:"CommandBlock",powered:0b}');
+  // 種類（繰り返し=1・チェーン=2）、条件つき、常にアクティブ
+  const rep = javaBlockEntityToBedrock({ pos: [0, 0, 0], nbt: cb.replace('auto:0b', 'auto:1b') }, () => {}, 'minecraft:repeating_command_block[conditional=true,facing=up]');
+  assert.match(rep, /LPCommandMode:1,LPCondionalMode:1b,LPRedstoneMode:1b/);
+  assert.match(javaBlockEntityToBedrock({ pos: [0, 0, 0], nbt: cb }, () => {}, 'minecraft:chain_command_block[conditional=false,facing=south]'), /LPCommandMode:2/);
 });
 
 test('チャンク: 統合版のドアの下半分に、真上の上半分のちょうつがいを写す', () => {

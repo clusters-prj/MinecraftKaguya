@@ -13,7 +13,7 @@
 //   <out>/bedrock-world/      … 統合版のワールド（フォルダ）。zip にして拡張子を .mcworld にすると取り込める
 //   <out>/GUIDE.md            … 座標と、想定している見え方
 //
-// 足場は y=106 の石。ブロックは y=107 から置く（スポーン地点を足場の上に書き換える）。範囲は x, z とも 0〜95。
+// 足場は y=106 の石。ブロックは y=107 から置く（スポーン地点を足場の上に書き換える）。範囲は x, z とも 0〜127。
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -34,7 +34,7 @@ if (!javaTextDir || !bedrockBase || !outDir) {
 
 const PLATFORM_Y = 106;
 const Y = 107;
-const SIZE = 96; // 6x6 チャンク
+const SIZE = 128; // 8x8 チャンク
 const DIRS = { north: [0, -1], east: [1, 0], south: [0, 1], west: [-1, 0] };
 const F4 = ['north', 'east', 'south', 'west'];
 const JP = { north: '北', east: '東', south: '南', west: '西', up: '上', down: '下' };
@@ -183,6 +183,26 @@ addRow('旗（立てた旗）', '色と柄が、Java 版と同じ。左から: �
 addRow('旗（壁の旗）', '上と同じ柄を、壁に付けたもの。支えの石の、その向きの側に付く。左から: 北・東・南・西。', F4.map((f, i) => ({
   label: `wall facing=${f}`, build: (x, z) => { const [tx, tz] = at(x, z, f); put(x, Y, z, STONE); put(tx, Y, tz, S(['black', 'white', 'red', 'blue'][i] + '_wall_banner', { facing: f })); putBE(tx, Y, tz, bannerBE([[['white', 'yellow', 'blue', 'white'][i], ['cross', 'half_horizontal', 'stripe_right', 'circle'][i]]])); },
 })));
+// 吊り看板
+const hsBE = (lines) => `{back_text:{color:"black",has_glowing_text:0b,messages:["","","",""]},front_text:{color:"black",has_glowing_text:0b,messages:[${lines.map((l) => JSON.stringify(l)).join(',')}]},id:"minecraft:hanging_sign",is_waxed:0b}`;
+addRow('吊り看板（天井から）', '石のブロックの下に、鎖で吊られる。文字が、Java 版と同じ。左から: 向き（rotation）0（南向き）・4（西向き）・8（北向き）・12（東向き）。', [0, 4, 8, 12].map((r) => ({
+  label: `rotation=${r}`, build: (x, z) => { put(x, Y + 1, z, STONE); put(x, Y, z, S('oak_hanging_sign', { attached: 'false', rotation: String(r), waterlogged: 'false' })); putBE(x, Y, z, hsBE([`吊り ${r}`, 'てすと', '', ''])); },
+})));
+addRow('吊り看板（壁に付ける）', '石のブロックの横の、壁から出た腕から吊られる。看板の面は、壁と平行（向き facing が、面の向く方向）。左から: facing=south・north・east・west。', ['south', 'north', 'east', 'west'].map((f) => ({
+  label: `facing=${f}`, build: (x, z) => {
+    const side = f === 'south' || f === 'north' ? [[-1, 0], [1, 0]] : [[0, -1], [0, 1]];
+    for (const [dx, dz] of side) put(x + dx, Y, z + dz, STONE);
+    put(x, Y, z, S('oak_wall_hanging_sign', { facing: f, waterlogged: 'false' })); putBE(x, Y, z, hsBE([`壁 ${f}`, 'てすと', '', '']));
+  },
+})));
+// コマンドブロック
+const cbBE = (cmd, name, auto) => `{Command:${JSON.stringify(cmd)},CustomName:${JSON.stringify(name)},LastExecution:0L,LastOutput:{text:""},SuccessCount:0,TrackOutput:1b,UpdateLastExecution:1b,auto:${auto}b,components:{},conditionMet:0b,id:"minecraft:command_block",keepPacked:0b,powered:0b}`;
+addRow('コマンドブロック', 'ブロックを右クリックすると、命令と名前が、Java 版と同じ。左から: 衝撃（オレンジ）/ 繰り返し（紫）/ チェーン（緑）/ 条件つき衝撃。', [
+  { label: '衝撃 say てすと1', build: (x, z) => { put(x, Y, z, S('command_block', { conditional: 'false', facing: 'south' })); putBE(x, Y, z, cbBE('say てすと1', '名前1', 0)); } },
+  { label: '繰り返し（常にアクティブ） say てすと2', build: (x, z) => { put(x, Y, z, S('repeating_command_block', { conditional: 'false', facing: 'south' })); putBE(x, Y, z, cbBE('say てすと2', '名前2', 1)); } },
+  { label: 'チェーン say てすと3', build: (x, z) => { put(x, Y, z, S('chain_command_block', { conditional: 'false', facing: 'south' })); putBE(x, Y, z, cbBE('say てすと3', '名前3', 1)); } },
+  { label: '条件つき衝撃 say てすと4', build: (x, z) => { put(x, Y, z, S('command_block', { conditional: 'true', facing: 'south' })); putBE(x, Y, z, cbBE('say てすと4', '名前4', 0)); } },
+]);
 // 入れ物の中身
 const itm = (slot, count, id, comps = '') => `{Slot:${slot}b,count:${count},id:"${id}"${comps ? `,components:${comps}` : ''}}`;
 addRow('入れ物の中身', '開くと、アイテムが入っている。左から: チェスト（りんご・名前つきの石・鋭さIIIのダイヤの剣・書かれた本・ポーション）/ かまど / 彫り込み本棚（本が3冊）/ 醸造台（瓶3本）/ シュルカーボックス。', [

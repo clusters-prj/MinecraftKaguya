@@ -162,6 +162,20 @@ const GROUPS = [
     toJ: (q) => ({ facing: OPPOSITE[q.torch_facing_direction] }),
     ok: (p) => p.facing in OPPOSITE,
   },
+  { // 天井から吊るす看板（実機: hanging=true。ground_sign_direction は rotation と同じ 0〜15 と予想。facing_direction は、向きから決める）
+    only: (n) => n.endsWith('_hanging_sign') && !n.endsWith('_wall_hanging_sign'),
+    j: ['attached', 'rotation'], b: ['attached_bit', 'ground_sign_direction', 'hanging', 'facing_direction'],
+    toB: (p) => ({ attached_bit: p.attached === 'true', ground_sign_direction: Number(p.rotation), hanging: true, facing_direction: FD[['south', 'west', 'north', 'east'][((Number(p.rotation) + 2) >> 2) & 3]] }),
+    toJ: (q) => (q.hanging === true
+      ? { attached: jbool(q.attached_bit), rotation: String(q.ground_sign_direction) } : { attached: undefined }),
+  },
+  { // 壁に付ける吊り看板（実機: hanging=false。facing_direction は壁から離れる向きではなく、看板の面が向く向き = Java の facing と予想）
+    only: (n) => n.endsWith('_wall_hanging_sign'),
+    j: ['facing'], b: ['attached_bit', 'ground_sign_direction', 'hanging', 'facing_direction'],
+    toB: (p) => ({ attached_bit: false, ground_sign_direction: 0, hanging: false, facing_direction: FD[p.facing] }),
+    toJ: (q) => (q.hanging === false ? { facing: FD_INV[q.facing_direction] } : { facing: undefined }),
+    ok: (p) => p.facing in FD,
+  },
   { // 立てた旗（rotation は、看板と同じ 0〜15。実機で、立てた旗が ground_sign_direction を持つことを確認。向きの数値の対応は、看板と同じだと予想）
     only: (n) => n.endsWith('_banner') && !n.endsWith('_wall_banner'),
     j: ['rotation'], b: ['ground_sign_direction'],
@@ -385,6 +399,7 @@ function createConverter(opts = {}) {
   function bedrockName(name, props) {
     let n = toB.get(name) || name;
     if (name.endsWith('_bed')) n = 'minecraft:bed'; // 色は、統合版ではブロックエンティティ側
+    if (/^minecraft:[a-z_]+_wall_hanging_sign$/.test(name)) n = name.replace('_wall_hanging_sign', '_hanging_sign'); // 天井用と壁用は、統合版では同じブロック名で、hanging で分ける
     if (/^minecraft:[a-z_]+_wall_banner$/.test(name)) n = 'minecraft:wall_banner'; // 旗の色と柄は、統合版ではブロックエンティティ側
     else if (/^minecraft:[a-z_]+_banner$/.test(name)) n = 'minecraft:standing_banner';
     if (WALL_TORCHES[name]) n = WALL_TORCHES[name];
@@ -463,6 +478,7 @@ function createConverter(opts = {}) {
       if (dbl) { b = `${dbl[1]}_slab`; extra.type = 'double'; delete q['minecraft:vertical_half']; }
       jname = toJ.get(b) || b;
       if (jname === 'minecraft:bed') jname = 'minecraft:red_bed'; // 色は、ブロックエンティティ側にあるので、ここでは分からない
+      if (/_hanging_sign$/.test(jname) && q.hanging === false) jname = jname.replace(/_hanging_sign$/, '_wall_hanging_sign'); // 壁に付ける吊り看板
       if (jname === 'minecraft:standing_banner') jname = 'minecraft:white_banner'; // 旗の色も、ブロックエンティティ側（チャンクの変換で、色に直す）
       if (jname === 'minecraft:wall_banner') jname = 'minecraft:white_wall_banner';
       if (STANDING_TORCHES[jname]) {
