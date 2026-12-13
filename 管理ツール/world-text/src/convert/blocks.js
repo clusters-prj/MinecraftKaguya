@@ -57,6 +57,8 @@ const VINE_BITS = { south: 1, west: 2, north: 4, east: 8 };
 const FACE_BITS = { down: 1, up: 2, south: 4, west: 8, north: 16, east: 32 };
 const HORIZ = ['north', 'south', 'east', 'west'];
 const OPPOSITE6 = { ...OPPOSITE, up: 'down', down: 'up' };
+// 統合版のカタログ（全ブロック展示から作った）に無い、実機で確認したブロック。壁の旗は facing_direction（壁から離れる向き。6方向の表）
+const EXTRA_BEDROCK_BLOCKS = { 'minecraft:wall_banner': { facing_direction: 0 } };
 const ANVILS = new Set(['minecraft:anvil', 'minecraft:chipped_anvil', 'minecraft:damaged_anvil']);
 const WALL_TO_B = { none: 'none', low: 'short', tall: 'tall' };
 const WALL_TO_J = { none: 'none', short: 'low', tall: 'tall' };
@@ -159,6 +161,12 @@ const GROUPS = [
     toB: (p) => ({ torch_facing_direction: OPPOSITE[p.facing] }),
     toJ: (q) => ({ facing: OPPOSITE[q.torch_facing_direction] }),
     ok: (p) => p.facing in OPPOSITE,
+  },
+  { // 立てた旗（rotation は、看板と同じ 0〜15。実機で、立てた旗が ground_sign_direction を持つことを確認。向きの数値の対応は、看板と同じだと予想）
+    only: (n) => n.endsWith('_banner') && !n.endsWith('_wall_banner'),
+    j: ['rotation'], b: ['ground_sign_direction'],
+    toB: (p) => ({ ground_sign_direction: Number(p.rotation) }),
+    toJ: (q) => ({ rotation: String(q.ground_sign_direction) }),
   },
   { // 立て看板（rotation は、統合版の ground_sign_direction と同じ 0〜15。実機で確認）
     only: (n) => n.endsWith('_sign') && !n.endsWith('_wall_sign') && !n.endsWith('hanging_sign'),
@@ -353,6 +361,7 @@ const IGNORABLE = [
   [(n) => n.endsWith('_door') || n.endsWith('_trapdoor') || n.endsWith('_fence_gate'), ['powered']], // 統合版のドア・トラップドア・ゲートには powered が無い（開閉は open_bit）
   [(n) => n === 'minecraft:campfire' || n === 'minecraft:soul_campfire', ['signal_fire']], // 統合版に無い（干し草の上の煙）
   [(n) => n === 'minecraft:lectern', ['has_book']], // 本は、統合版ではブロックエンティティ側
+  [(n) => n.endsWith('shulker_box'), ['facing']], // 統合版のシュルカーボックスは、向きをブロックエンティティ側に持つ
   [(n) => n === 'minecraft:note_block', ['instrument', 'note', 'powered']], // 統合版の音符ブロックはプロパティを持たない（音は、ブロックエンティティ側）
 ];
 
@@ -365,7 +374,7 @@ function createConverter(opts = {}) {
   const bedrock = opts.bedrock || load('bedrock-blocks.json');
   const javaCatalog = (opts.java || load('java-blocks.json')).blocks;
   const renames = opts.names || load('block-names.json');
-  const defaults = bedrock.blocks;
+  const defaults = { ...bedrock.blocks, ...EXTRA_BEDROCK_BLOCKS };
   const version = bedrock.stateVersion;
   const toB = new Map(Object.entries(renames).filter(([k]) => !k.startsWith('_')));
   const toJ = new Map([...toB].map(([j, b]) => [b, j]));
@@ -376,6 +385,8 @@ function createConverter(opts = {}) {
   function bedrockName(name, props) {
     let n = toB.get(name) || name;
     if (name.endsWith('_bed')) n = 'minecraft:bed'; // 色は、統合版ではブロックエンティティ側
+    if (/^minecraft:[a-z_]+_wall_banner$/.test(name)) n = 'minecraft:wall_banner'; // 旗の色と柄は、統合版ではブロックエンティティ側
+    else if (/^minecraft:[a-z_]+_banner$/.test(name)) n = 'minecraft:standing_banner';
     if (WALL_TORCHES[name]) n = WALL_TORCHES[name];
     if (name.endsWith('_slab') && props.type === 'double') n = n.replace(/_slab$/, '_double_slab');
     const base = name.replace(/^minecraft:/, '');
@@ -452,6 +463,8 @@ function createConverter(opts = {}) {
       if (dbl) { b = `${dbl[1]}_slab`; extra.type = 'double'; delete q['minecraft:vertical_half']; }
       jname = toJ.get(b) || b;
       if (jname === 'minecraft:bed') jname = 'minecraft:red_bed'; // 色は、ブロックエンティティ側にあるので、ここでは分からない
+      if (jname === 'minecraft:standing_banner') jname = 'minecraft:white_banner'; // 旗の色も、ブロックエンティティ側（チャンクの変換で、色に直す）
+      if (jname === 'minecraft:wall_banner') jname = 'minecraft:white_wall_banner';
       if (STANDING_TORCHES[jname]) {
         if (q.torch_facing_direction === 'top' || q.torch_facing_direction === 'unknown') delete q.torch_facing_direction;
         else jname = STANDING_TORCHES[jname];

@@ -5,6 +5,7 @@
 // 光量・高さマップなど、ゲームが作り直すものは持ち越さない（統合版の高さマップだけは、ブロックから計算して書く）。
 const rle = require('../rle');
 const snbt = require('../snbt');
+const { javaSignToBedrock, bedrockSignToJava, javaBlockEntityToBedrock, bannerToJava } = require('./blockentity');
 const { canonicalize, paletteToObject, paletteFromObject } = require('../chunk');
 
 const JAVA_AIR = new Set(['minecraft:air', 'minecraft:cave_air', 'minecraft:void_air']);
@@ -145,6 +146,7 @@ function javaChunkToBedrock(text, ctx) {
   const biomeStorages = new Map();
   const javaSecs = [...(text.sections || [])].sort((a, b) => a.y - b.y);
   const bedEntities = [];
+  const secInfo = new Map(); // セクション y → { indices, names0 }（ブロックエンティティを付けるセルの、変換後のブロックを調べる）
 
   for (const sec of javaSecs) {
     const jb = decodeStorage(sec.blocks, `セクション${sec.y}.blocks`);
@@ -165,6 +167,7 @@ function javaChunkToBedrock(text, ctx) {
       return { ok: false, state: sub, water: false };
     });
     const names0 = mapped.map((m) => m.state || air);
+    secInfo.set(sec.y, { indices: jb.indices, names0, jnames: jb.names });
     const hasWater = mapped.some((m) => m.water);
     const isAir = jb.names.map((n) => JAVA_AIR.has(n));
     // 高さマップ（統合版 Data3D。x*16+z の並びと仮定）: 柱ごとの最も高い非空気ブロックの y + 65
@@ -204,9 +207,30 @@ function javaChunkToBedrock(text, ctx) {
     prev = b;
   }
   out.biomes = { heightmap: rle.encode(heights), storages };
-  if (bedEntities.length) out.blockEntities = bedEntities;
-
-  for (const be of text.blockEntities || []) if (entityId(be.nbt) !== 'minecraft:bed') report.drop(`ブロックエンティティ ${entityId(be.nbt)}`);
+  // ブロックエンティティ（看板の文字・入れ物の中身など）。変換後に、そのセルが空気でないときだけ付ける（看板は、看板のブロックのときだけ）
+  const cellBlock = (pos) => {
+    const info = secInfo.get(Math.floor(pos[1] / 16));
+    return info ? info.names0[info.indices[mod16(pos[1]) * 256 + mod16(pos[2]) * 16 + mod16(pos[0])]] : air;
+  };
+  const javaStateAt = (pos) => {
+    const info = secInfo.get(Math.floor(pos[1] / 16));
+    return info ? info.jnames[info.indices[mod16(pos[1]) * 256 + mod16(pos[2]) * 16 + mod16(pos[0])]] : undefined;
+  };
+  const converted = [];
+  const carriedKeys = new Set();
+  for (const be of text.blockEntities || []) {
+    const id = entityId(be.nbt);
+    if (id === 'minecraft:bed') { carriedKeys.add(be.pos.join(',')); continue; } // ベッドの色は、上で付けた
+    const here = cellBlock(be.pos);
+    if (here === air) continue;
+    if (id === 'minecraft:sign' && !/^minecraft:[a-z_]*(standing|wall)_sign/.test(here)) continue;
+    const nbt = javaBlockEntityToBedrock(be, (kind) => report.drop(kind), javaStateAt(be.pos));
+    if (nbt === null) continue;
+    carriedKeys.add(be.pos.join(','));
+    if (nbt !== '') converted.push({ pos: be.pos, nbt }); // '' は、書くものが無い（種類の空のスポナーなど）
+  }
+  if (bedEntities.length || converted.length) out.blockEntities = [...bedEntities, ...converted];
+  for (const be of text.blockEntities || []) if (!carriedKeys.has(be.pos.join(','))) report.drop(`ブロックエンティティ ${entityId(be.nbt)}`);
   for (const e of text.entities || []) report.drop(`エンティティ ${entityId(e)}`);
   report.chunks++;
   return out;
@@ -236,6 +260,15 @@ function bedrockChunkToJava(text, ctx) {
   const plains = { names: ['1'], indices: new Uint16Array(4096) };
 
   const beds = bedColors(text.blockEntities);
+  const banners = new Map(); // 位置 → ベースの色の名前
+  const javaEntities = [];
+  for (const be of text.blockEntities || []) {
+    if (!/id:"Banner"/.test(be.nbt || '')) continue;
+    const bj = bannerToJava(be.nbt);
+    if (!bj) continue;
+    banners.set(be.pos.join(','), bj.color);
+    javaEntities.push({ pos: be.pos, nbt: `{${bj.patterns}id:"minecraft:banner"}` });
+  }
   const secYs = new Set(bySection.keys());
   for (let y = lo; y <= hi; y++) secYs.add(y);
   const decoded = new Map(); // y → 1枚目のストレージ（ドアのちょうつがいを直してから使う）
@@ -272,6 +305,20 @@ function bedrockChunkToJava(text, ctx) {
       }
       indices[i] = n;
     }
+    if (banners.size) { // 旗の色: white_banner / white_wall_banner を、ブロックエンティティの色の旗に置き換える
+      const recolored = new Map();
+      for (const [k, color] of banners) {
+        const [bx, by, bz] = k.split(',').map(Number);
+        if (Math.floor(by / 16) !== y) continue;
+        const i = mod16(by) * 256 + mod16(bz) * 16 + mod16(bx);
+        const cur = names[indices[i]];
+        if (!/^minecraft:white_(wall_)?banner(\[|$)/.test(cur)) continue;
+        const rk = `${indices[i]}|${color}`;
+        let n2 = recolored.get(rk);
+        if (n2 === undefined) { n2 = names.length; names.push(cur.replace('minecraft:white_', `minecraft:${color}_`)); recolored.set(rk, n2); }
+        indices[i] = n2;
+      }
+    }
     if (beds.size) { // ベッドの色: ブロックエンティティの色で、red_bed を、その色のベッドに置き換える
       const recolored = new Map(); // `${palette番号}|${色}` → 新しい palette 番号
       for (const [k, color] of beds) {
@@ -296,10 +343,14 @@ function bedrockChunkToJava(text, ctx) {
     sections.push({ y, blocks, biomes: biomesText });
   }
 
-  for (const be of text.blockEntities || []) if (!/id:"Bed"/.test(be.nbt || '')) report.drop(`ブロックエンティティ ${entityId(be.nbt)}`);
+  for (const be of text.blockEntities || []) {
+    if (/id:"Bed"/.test(be.nbt || '') || /id:"Banner"/.test(be.nbt || '')) continue;
+    if (/id:"Sign"/.test(be.nbt || '')) { const nbt = bedrockSignToJava(be.nbt); if (nbt) { javaEntities.push({ pos: be.pos, nbt }); continue; } }
+    report.drop(`ブロックエンティティ ${entityId(be.nbt)}`);
+  }
   for (const e of text.entities || []) report.drop(`エンティティ ${e.nbt ? entityId(e.nbt) : e.id}`);
   report.chunks++;
-  return {
+  const javaChunk = {
     chunk: text.chunk,
     dataVersion: ctx.dataVersion,
     status: 'minecraft:full',
@@ -307,6 +358,8 @@ function bedrockChunkToJava(text, ctx) {
     yPos: lo,
     sections,
   };
+  if (javaEntities.length) javaChunk.blockEntities = javaEntities;
+  return javaChunk;
 }
 
 // ---------------------------------------------------------------- バイオーム表
@@ -328,4 +381,4 @@ function createBiomes(table) {
   };
 }
 
-module.exports = { javaChunkToBedrock, bedrockChunkToJava, fixDoorHinges, createBiomes, Report, decodeStorage, encodeStorage };
+module.exports = { javaChunkToBedrock, bedrockChunkToJava, fixDoorHinges, javaSignToBedrock, bedrockSignToJava, createBiomes, Report, decodeStorage, encodeStorage };
