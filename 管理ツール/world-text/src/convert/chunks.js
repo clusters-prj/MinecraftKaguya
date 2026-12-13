@@ -90,6 +90,26 @@ const entityId = (text) => {
   } catch { return '?'; }
 };
 
+// ---- ベッドの色
+// 統合版のベッドは、色をブロックエンティティ（{id:"Bed", color:<0〜15>b}）で持つ。Java はブロック名（blue_bed など）。
+const BED_COLORS = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black'];
+const BED_COLOR_OF = /^minecraft:([a-z_]+)_bed(\[|$)/;
+const mod16 = (v) => ((v % 16) + 16) % 16;
+
+/** Bedrock のテキストのブロックエンティティから、ベッドの位置 "x,y,z" → 色の名前 を作る */
+function bedColors(blockEntities) {
+  const out = new Map();
+  for (const be of blockEntities || []) {
+    if (!be || typeof be.nbt !== 'string' || !/id:"Bed"/.test(be.nbt)) continue;
+    try {
+      const c = snbt.parse(be.nbt).value.get('color');
+      const name = c && BED_COLORS[Number(c.value)];
+      if (name) out.set(be.pos.join(','), name);
+    } catch { /* 読めないものは、無視（赤になる） */ }
+  }
+  return out;
+}
+
 /** 変換できなかったものの置き換え */
 function substitute(onUnmapped, original, airState) {
   if (onUnmapped === 'air') return airState;
@@ -124,9 +144,19 @@ function javaChunkToBedrock(text, ctx) {
   const heights = new Uint16Array(256);
   const biomeStorages = new Map();
   const javaSecs = [...(text.sections || [])].sort((a, b) => a.y - b.y);
+  const bedEntities = [];
 
   for (const sec of javaSecs) {
     const jb = decodeStorage(sec.blocks, `セクション${sec.y}.blocks`);
+    // ベッド: 色を、統合版のブロックエンティティにする
+    const bedColor = jb.names.map((n) => { const m = BED_COLOR_OF.exec(n); return m ? BED_COLORS.indexOf(m[1]) : -1; });
+    if (bedColor.some((c) => c >= 0)) {
+      for (let i = 0; i < 4096; i++) {
+        const c = bedColor[jb.indices[i]];
+        if (c < 0) continue;
+        bedEntities.push({ pos: [text.chunk[0] * 16 + (i & 15), sec.y * 16 + (i >> 8), text.chunk[1] * 16 + ((i >> 4) & 15)], nbt: `{BlockEntityVersion:0,color:${c}b,id:"Bed"}` });
+      }
+    }
     const mapped = jb.names.map((n) => {
       const r = conv.toBedrock(n);
       if (r.ok) return r;
@@ -174,8 +204,9 @@ function javaChunkToBedrock(text, ctx) {
     prev = b;
   }
   out.biomes = { heightmap: rle.encode(heights), storages };
+  if (bedEntities.length) out.blockEntities = bedEntities;
 
-  for (const be of text.blockEntities || []) report.drop(`ブロックエンティティ ${entityId(be.nbt)}`);
+  for (const be of text.blockEntities || []) if (entityId(be.nbt) !== 'minecraft:bed') report.drop(`ブロックエンティティ ${entityId(be.nbt)}`);
   for (const e of text.entities || []) report.drop(`エンティティ ${entityId(e)}`);
   report.chunks++;
   return out;
@@ -204,6 +235,7 @@ function bedrockChunkToJava(text, ctx) {
   }
   const plains = { names: ['1'], indices: new Uint16Array(4096) };
 
+  const beds = bedColors(text.blockEntities);
   const secYs = new Set(bySection.keys());
   for (let y = lo; y <= hi; y++) secYs.add(y);
   const decoded = new Map(); // y → 1枚目のストレージ（ドアのちょうつがいを直してから使う）
@@ -240,6 +272,20 @@ function bedrockChunkToJava(text, ctx) {
       }
       indices[i] = n;
     }
+    if (beds.size) { // ベッドの色: ブロックエンティティの色で、red_bed を、その色のベッドに置き換える
+      const recolored = new Map(); // `${palette番号}|${色}` → 新しい palette 番号
+      for (const [k, color] of beds) {
+        const [bx, by, bz] = k.split(',').map(Number);
+        if (Math.floor(by / 16) !== y) continue;
+        const i = mod16(by) * 256 + mod16(bz) * 16 + mod16(bx);
+        const cur = names[indices[i]];
+        if (!/^minecraft:red_bed(\[|$)/.test(cur)) continue;
+        const rk = `${indices[i]}|${color}`;
+        let n2 = recolored.get(rk);
+        if (n2 === undefined) { n2 = names.length; names.push(cur.replace('minecraft:red_bed', `minecraft:${color}_bed`)); recolored.set(rk, n2); }
+        indices[i] = n2;
+      }
+    }
     const blocks = encodeStorage(names, indices);
     const b = bioBySection.get(y) || plains;
     const cells = shrinkBiomes(b.indices);
@@ -250,7 +296,7 @@ function bedrockChunkToJava(text, ctx) {
     sections.push({ y, blocks, biomes: biomesText });
   }
 
-  for (const be of text.blockEntities || []) report.drop(`ブロックエンティティ ${entityId(be.nbt)}`);
+  for (const be of text.blockEntities || []) if (!/id:"Bed"/.test(be.nbt || '')) report.drop(`ブロックエンティティ ${entityId(be.nbt)}`);
   for (const e of text.entities || []) report.drop(`エンティティ ${e.nbt ? entityId(e.nbt) : e.id}`);
   report.chunks++;
   return {

@@ -80,8 +80,8 @@ test('ブロック: 雪・光・点灯したかまど・水・壁・柵', () => 
 
 test('ブロック: 規則が無いものは推測せず変換不能になる', () => {
   for (const s of [
-    'minecraft:note_block[instrument=basedrum,note=1,powered=false]',
-    'minecraft:note_block[instrument=harp,note=0,powered=false]',
+    'minecraft:white_wall_banner[facing=north]',
+    'minecraft:oak_wall_hanging_sign[facing=north,waterlogged=false]',
     'minecraft:oak_wall_hanging_sign[facing=south,waterlogged=false]',
   ]) {
     const r = conv.toBedrock(s);
@@ -89,9 +89,9 @@ test('ブロック: 規則が無いものは推測せず変換不能になる', 
     assert.ok(r.reason.length > 0);
   }
   // 4方向の向き（cardinal_direction）は、実機で確認できるまで既定では変換しない
-  assert.strictEqual(conv.toBedrock('minecraft:furnace[facing=north,lit=false]').ok, false);
+  assert.strictEqual(conv.toBedrock('minecraft:jack_o_lantern[facing=north]').ok, false);
   const opt = createConverter({ assumeCardinal: true });
-  const f = opt.toBedrock('minecraft:furnace[facing=north,lit=false]');
+  const f = opt.toBedrock('minecraft:jack_o_lantern[facing=north]');
   assert.ok(f.ok);
   assert.strictEqual(parseBedrock(f.state).props['minecraft:cardinal_direction'], 'north');
 });
@@ -170,6 +170,98 @@ test('ブロック: トラップドア・フェンスゲートは、実機（統
   }
 });
 
+test('ブロック: 実機（統合版 1.26.62）で確認した向き・状態で、かまど・チェスト・ボタン・レバー・たいまつ・看板などを変換する', () => {
+  const props = (s) => parseBedrock(conv.toBedrock(s).state).props;
+  const CD = 'minecraft:cardinal_direction';
+  // 原点から外向きに歩きながら置いた。腕 = 進む方向。Java の facing は、置き方ごとの規則（かまど・チェストなどは進む方向の逆）
+  const arms = ['west', 'north', 'east', 'south'];
+  const opp = { west: 'east', east: 'west', north: 'south', south: 'north' };
+  for (const w of arms) {
+    // かまど系・チェスト・書見台: Java の facing（= 進む方向の逆）と同じ値
+    for (const n of ['furnace', 'blast_furnace', 'smoker']) assert.strictEqual(props(`minecraft:${n}[facing=${opp[w]},lit=false]`)[CD], opp[w], `${n} ${w}`);
+    assert.strictEqual(props(`minecraft:chest[facing=${opp[w]},type=single,waterlogged=false]`)[CD], opp[w]);
+    assert.strictEqual(props(`minecraft:lectern[facing=${opp[w]},has_book=false,powered=false]`)[CD], opp[w]);
+    // キャンプファイヤー: Java の facing = 進む方向 = 統合版の値
+    assert.strictEqual(props(`minecraft:campfire[facing=${w},lit=true,signal_fire=false,waterlogged=false]`)[CD], w);
+    assert.strictEqual(props(`minecraft:soul_campfire[facing=${w},lit=false,signal_fire=false,waterlogged=false]`).extinguished, true);
+  }
+  // 砥石・彫り込み本棚: Java の facing（進む方向の逆）→ direction。西の腕=3, 北=0, 東=1, 南=2
+  const dir = { west: 3, north: 0, east: 1, south: 2 };
+  for (const w of arms) {
+    assert.strictEqual(props(`minecraft:grindstone[face=floor,facing=${opp[w]}]`).direction, dir[w], `砥石 ${w}`);
+    assert.strictEqual(props(`minecraft:grindstone[face=floor,facing=${opp[w]}]`).attachment, 'standing');
+    const shelf = props(`minecraft:chiseled_bookshelf[facing=${opp[w]},slot_0_occupied=false,slot_1_occupied=false,slot_2_occupied=false,slot_3_occupied=false,slot_4_occupied=false,slot_5_occupied=false]`);
+    assert.strictEqual(shelf.direction, dir[w], `本棚 ${w}`);
+    assert.strictEqual(shelf.books_stored, 0);
+  }
+  // ボタン: 床=1・天井=0・壁=Java の facing（北=2, 南=3, 西=4, 東=5）
+  assert.strictEqual(props('minecraft:oak_button[face=floor,facing=north,powered=false]').facing_direction, 1);
+  assert.strictEqual(props('minecraft:oak_button[face=ceiling,facing=north,powered=false]').facing_direction, 0);
+  for (const [f, n] of Object.entries({ north: 2, south: 3, west: 4, east: 5 })) assert.strictEqual(props(`minecraft:oak_button[face=wall,facing=${f},powered=true]`).facing_direction, n);
+  assert.strictEqual(props('minecraft:oak_button[face=wall,facing=east,powered=true]').button_pressed_bit, true);
+  assert.ok(conv.toBedrock('minecraft:stone_button[face=floor,facing=north,powered=false]').ok);
+  // レバー: 床・天井は向きの軸だけ。壁は Java の facing
+  assert.strictEqual(props('minecraft:lever[face=floor,facing=east,powered=false]').lever_direction, 'up_east_west');
+  assert.strictEqual(props('minecraft:lever[face=floor,facing=west,powered=true]').lever_direction, 'up_east_west');
+  assert.strictEqual(props('minecraft:lever[face=floor,facing=south,powered=false]').lever_direction, 'up_north_south');
+  assert.strictEqual(props('minecraft:lever[face=ceiling,facing=north,powered=false]').lever_direction, 'down_north_south');
+  assert.strictEqual(props('minecraft:lever[face=ceiling,facing=west,powered=false]').lever_direction, 'down_east_west');
+  for (const f of ['north', 'south', 'east', 'west']) assert.strictEqual(props(`minecraft:lever[face=wall,facing=${f},powered=false]`).lever_direction, f);
+  assert.strictEqual(props('minecraft:lever[face=floor,facing=west,powered=true]').open_bit, true);
+  // 壁のたいまつ: 壁のある側の方角 = Java の facing の逆（進む方向）
+  for (const w of arms) {
+    assert.strictEqual(props(`minecraft:wall_torch[facing=${opp[w]}]`).torch_facing_direction, w, `たいまつ ${w}`);
+    assert.strictEqual(props(`minecraft:soul_wall_torch[facing=${opp[w]}]`).torch_facing_direction, w);
+  }
+  assert.strictEqual(parseBedrock(conv.toBedrock('minecraft:wall_torch[facing=east]').state).name, 'minecraft:torch');
+  assert.strictEqual(parseBedrock(conv.toBedrock('minecraft:copper_wall_torch[facing=east]').state).name, 'minecraft:copper_torch');
+  assert.strictEqual(props('minecraft:torch').torch_facing_direction, 'top');
+  assert.strictEqual(props('minecraft:soul_torch').torch_facing_direction, 'top');
+  assert.strictEqual(conv.toJava('minecraft:torch[torch_facing_direction="west"]@1', false).state, 'minecraft:wall_torch[facing=east]');
+  assert.strictEqual(conv.toJava('minecraft:soul_torch[torch_facing_direction="top"]@1', false).state, 'minecraft:soul_torch');
+  // 看板: 立て看板は rotation が同じ数値。壁看板は facing_direction（西の腕の壁看板 = east = 5）
+  assert.strictEqual(props('minecraft:oak_sign[rotation=12,waterlogged=false]').ground_sign_direction, 12);
+  assert.strictEqual(parseBedrock(conv.toBedrock('minecraft:oak_sign[rotation=12,waterlogged=false]').state).name, 'minecraft:standing_sign');
+  assert.strictEqual(parseBedrock(conv.toBedrock('minecraft:spruce_sign[rotation=0,waterlogged=false]').state).name, 'minecraft:spruce_standing_sign');
+  assert.strictEqual(props('minecraft:oak_wall_sign[facing=east,waterlogged=false]').facing_direction, 5);
+  assert.strictEqual(parseBedrock(conv.toBedrock('minecraft:oak_wall_sign[facing=east,waterlogged=false]').state).name, 'minecraft:wall_sign');
+  // ベッド: 西の腕で、head が西側（facing=west）= direction 1。色は持ち越さない
+  const bed = conv.toBedrock('minecraft:blue_bed[facing=west,occupied=false,part=head]');
+  assert.strictEqual(parseBedrock(bed.state).name, 'minecraft:bed');
+  assert.deepStrictEqual({ d: parseBedrock(bed.state).props.direction, h: parseBedrock(bed.state).props.head_piece_bit }, { d: 1, h: true });
+  // ピストン: 水平は、統合版の facing_direction が Java の facing の逆（確認用ワールドで 180° 逆と確認）。上下は同じ値（実機の見え方で確認）
+  for (const [f, n] of Object.entries({ north: 3, south: 2, east: 4, west: 5, up: 1, down: 0 })) assert.strictEqual(props(`minecraft:piston[extended=false,facing=${f}]`).facing_direction, n, `ピストン ${f}`);
+  assert.strictEqual(conv.toJava('minecraft:sticky_piston[facing_direction=2]@1', false).state, 'minecraft:sticky_piston[facing=south]');
+  assert.ok(conv.toBedrock('minecraft:piston[extended=false,facing=up]').ok);
+  assert.strictEqual(conv.toBedrock('minecraft:piston[extended=true,facing=up]').ok, false);
+});
+
+test('ブロック: 予想で書いた規則（レッドストーンの粉・感圧板・コンポスター・ツタ・グロウライケン・ハチの巣・アメジスト・音符ブロック）', () => {
+  const props = (s) => parseBedrock(conv.toBedrock(s).state).props;
+  assert.deepStrictEqual(props('minecraft:redstone_wire[east=side,north=none,power=7,south=up,west=none]'),
+    { redstone_east: 'side', redstone_north: 'none', redstone_signal: 7, redstone_south: 'up', redstone_west: 'none' });
+  assert.strictEqual(props('minecraft:stone_pressure_plate[powered=true]').redstone_signal, 15);
+  assert.strictEqual(props('minecraft:oak_pressure_plate[powered=false]').redstone_signal, 0);
+  assert.strictEqual(props('minecraft:light_weighted_pressure_plate[power=9]').redstone_signal, 9);
+  assert.strictEqual(props('minecraft:composter[level=6]').composter_fill_level, 6);
+  // ツタ: south=1, west=2, north=4, east=8（予想）。上向きだけのツタは変換しない
+  assert.strictEqual(props('minecraft:vine[east=true,north=false,south=true,up=false,west=false]').vine_direction_bits, 9);
+  assert.strictEqual(conv.toBedrock('minecraft:vine[east=false,north=false,south=false,up=true,west=false]').ok, false);
+  // グロウライケン: down=1, up=2, south=4, west=8, north=16, east=32（確認用ワールドでの見え方から決めた）
+  assert.strictEqual(props('minecraft:glow_lichen[down=true,east=false,north=false,south=false,up=false,waterlogged=false,west=false]').multi_face_direction_bits, 1);
+  for (const [f, bit] of Object.entries({ south: 4, west: 8, north: 16, east: 32 })) {
+    const p = { down: 'false', east: 'false', north: 'false', south: 'false', up: 'false', waterlogged: 'false', west: 'false', [f]: 'true' };
+    assert.strictEqual(props(`minecraft:glow_lichen[${Object.keys(p).sort().map((k) => `${k}=${p[k]}`).join(',')}]`).multi_face_direction_bits, bit, `ライケン ${f}`);
+  }
+  assert.strictEqual(props('minecraft:glow_lichen[down=false,east=true,north=false,south=false,up=true,waterlogged=false,west=true]').multi_face_direction_bits, 42);
+  assert.strictEqual(props('minecraft:beehive[facing=north,honey_level=3]').direction, 2);
+  assert.strictEqual(props('minecraft:large_amethyst_bud[facing=down,waterlogged=false]')['minecraft:block_face'], 'down');
+  assert.deepStrictEqual(props('minecraft:note_block[instrument=bass,note=12,powered=true]'), {});
+  assert.strictEqual(props('minecraft:loom[facing=north]').direction, 2);
+  const stand = props('minecraft:brewing_stand[has_bottle_0=true,has_bottle_1=false,has_bottle_2=true]');
+  assert.deepStrictEqual([stand.brewing_stand_slot_a_bit, stand.brewing_stand_slot_b_bit, stand.brewing_stand_slot_c_bit], [true, false, true]);
+});
+
 test('チャンク: 統合版のドアの下半分に、真上の上半分のちょうつがいを写す', () => {
   const { fixDoorHinges } = require('../src/convert/chunks');
   const door = (hinge, upper) => `minecraft:wooden_door[door_hinge_bit=${hinge},minecraft:cardinal_direction="north",open_bit=false,upper_block_bit=${upper}]@1`;
@@ -195,6 +287,15 @@ function normalize(state) {
   if (p.name.endsWith('_stairs')) delete p.props.shape;
   if (p.name.endsWith('_leaves')) delete p.props.distance;
   if (p.name.endsWith('_trapdoor') || p.name.endsWith('_fence_gate')) delete p.props.powered; // 統合版に powered は無い
+  if (p.name === 'minecraft:note_block') p.props = {}; // 音の高さ・楽器は、統合版ではブロックエンティティ側（捨てる）
+  if (p.name === 'minecraft:vine') delete p.props.up; // 統合版のツタに、上向きは無い
+  if (p.name.endsWith('_bed')) p.name = 'minecraft:red_bed'; // 色は、統合版ではブロックエンティティ側にあるので、戻せない
+  if (p.name === 'minecraft:chest' || p.name === 'minecraft:trapped_chest') delete p.props.type; // 大きいチェストの左右は、ブロックエンティティ側
+  if (p.name === 'minecraft:lectern') delete p.props.has_book;
+  if (p.name === 'minecraft:campfire' || p.name === 'minecraft:soul_campfire') delete p.props.signal_fire;
+  if (p.name === 'minecraft:piston' || p.name === 'minecraft:sticky_piston') delete p.props.extended;
+  if (p.name.endsWith('_button') && p.props.face !== 'wall') delete p.props.facing; // 床・天井のボタンは、向きを持たない
+  if (p.name === 'minecraft:lever' && p.props.face !== 'wall') p.props.facing = (p.props.facing === 'east' || p.props.facing === 'west') ? 'x' : 'z'; // 向きの軸だけ
   if (p.name.endsWith('_door')) { // 統合版のドアに powered は無い。ちょうつがいは上半分だけが持つ（下半分は、チャンクの変換で上半分から写す）
     delete p.props.powered;
     if (p.props.half === 'lower') delete p.props.hinge;
@@ -308,13 +409,45 @@ test('フォルダ変換: Java → 統合版 → Java で、ブロックとバ�
   fs.rmSync(root, { recursive: true, force: true });
 });
 
+test('フォルダ変換: ベッドの色は、統合版ではブロックエンティティで持ち越し、Java へも色つきで戻る', () => {
+  const root = tmp();
+  const jdir = path.join(root, 'java');
+  const bbase = path.join(root, 'bbase');
+  const bout = path.join(root, 'bout');
+  const jback = path.join(root, 'jback');
+  const orig = makeJavaText(jdir);
+  const sec = orig.sections.find((s) => s.y === 0);
+  // セル i=1 → (x=1, y=0, z=0)、i=2 → (x=2, y=0, z=0)。ベッドの足と頭（青）
+  sec.blocks.palette[3] = 'minecraft:blue_bed[facing=east,occupied=false,part=foot]';
+  sec.blocks.palette[4] = 'minecraft:blue_bed[facing=east,occupied=false,part=head]';
+  orig.blockEntities.push({ pos: [1, 0, 0], nbt: '{id:"minecraft:bed"}' });
+  fs.writeFileSync(path.join(jdir, 'dimensions/minecraft/overworld/chunks/r.0.0/c.0.0.json'), JSON.stringify(orig));
+  makeBedrockBase(bbase);
+
+  const report = quiet(() => convertText(jdir, bout, { to: 'bedrock', base: bbase }));
+  assert.strictEqual(report.dropped.get('ブロックエンティティ minecraft:bed'), undefined, 'ベッドは、持ち越すので、捨てた数に入れない');
+  const bchunk = JSON.parse(fs.readFileSync(path.join(bout, 'dimensions/minecraft/overworld/chunks/r.0.0/c.0.0.json'), 'utf8'));
+  const beds = bchunk.blockEntities.filter((b) => /id:"Bed"/.test(b.nbt));
+  assert.deepStrictEqual(beds.map((b) => b.pos).sort(), [[1, 0, 0], [2, 0, 0]]);
+  assert.ok(beds.every((b) => b.nbt === '{BlockEntityVersion:0,color:11b,id:"Bed"}'), '青 = 11');
+  assert.doesNotThrow(() => bedrockChunkFromText(bchunk, 0));
+
+  quiet(() => convertText(bout, jback, { to: 'java', base: jdir }));
+  const back = JSON.parse(fs.readFileSync(path.join(jback, 'dimensions/minecraft/overworld/chunks/r.0.0/c.0.0.json'), 'utf8'));
+  const pal = Object.values(back.sections.find((s) => s.y === 0).blocks.palette);
+  assert.ok(pal.includes('minecraft:blue_bed[facing=east,occupied=false,part=foot]'), pal.join('\n'));
+  assert.ok(pal.includes('minecraft:blue_bed[facing=east,occupied=false,part=head]'));
+  assert.ok(!pal.some((n) => n.includes('red_bed')));
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 test('フォルダ変換: 変換できないブロックは、既定では何も書かずにエラー', () => {
   const root = tmp();
   const jdir = path.join(root, 'java');
   const bbase = path.join(root, 'bbase');
   const bout = path.join(root, 'bout');
   const orig = makeJavaText(jdir);
-  orig.sections.find((s) => s.y === 0).blocks.palette[1] = 'minecraft:note_block[instrument=harp,note=0,powered=false]';
+  orig.sections.find((s) => s.y === 0).blocks.palette[1] = 'minecraft:white_wall_banner[facing=north]';
   fs.writeFileSync(path.join(jdir, 'dimensions/minecraft/overworld/chunks/r.0.0/c.0.0.json'), JSON.stringify(orig));
   makeBedrockBase(bbase);
 
