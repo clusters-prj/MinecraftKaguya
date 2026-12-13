@@ -80,7 +80,7 @@ test('ブロック: 雪・光・点灯したかまど・水・壁・柵', () => 
 
 test('ブロック: 規則が無いものは推測せず変換不能になる', () => {
   for (const s of [
-    'minecraft:oak_trapdoor[facing=north,half=bottom,open=false,powered=false,waterlogged=false]',
+    'minecraft:note_block[instrument=basedrum,note=1,powered=false]',
     'minecraft:note_block[instrument=harp,note=0,powered=false]',
     'minecraft:oak_wall_hanging_sign[facing=south,waterlogged=false]',
   ]) {
@@ -139,6 +139,37 @@ test('ブロック: ドア・金床・棚は、実機（統合版 1.26.62）の�
   assert.strictEqual(conv.toJava('minecraft:oak_shelf[minecraft:cardinal_direction="east",powered_bit=false,powered_shelf_type=1]@1', false).ok, false);
 });
 
+test('ブロック: トラップドア・フェンスゲートは、実機（統合版 1.26.62）のデータで確認した向きで変換する', () => {
+  const props = (s) => parseBedrock(conv.toBedrock(s).state).props;
+  const CD = 'minecraft:cardinal_direction';
+  // 実機: 原点から外向きに歩きながら、地面に置いた。トラップドアは「プレイヤーの向きの逆」が Java の facing（地面に置いたとき）
+  const walk = { west: { facing: 'east', direction: 0 }, east: { facing: 'west', direction: 1 }, north: { facing: 'south', direction: 2 }, south: { facing: 'north', direction: 3 } };
+  for (const [w, { facing, direction }] of Object.entries(walk)) {
+    const bottom = props(`minecraft:oak_trapdoor[facing=${facing},half=bottom,open=false,powered=false,waterlogged=false]`);
+    assert.strictEqual(bottom.direction, direction, `トラップドア ${w}`);
+    assert.strictEqual(bottom.upside_down_bit, false);
+    assert.strictEqual(bottom.open_bit, false);
+    const top = props(`minecraft:oak_trapdoor[facing=${facing},half=top,open=true,powered=true,waterlogged=false]`);
+    assert.strictEqual(top.upside_down_bit, true);
+    assert.strictEqual(top.open_bit, true);
+    // 統合版 → Java
+    const back = conv.toJava(conv.toBedrock(`minecraft:oak_trapdoor[facing=${facing},half=top,open=true,powered=false,waterlogged=false]`).state, false).state;
+    assert.strictEqual(back, `minecraft:oak_trapdoor[facing=${facing},half=top,open=true,waterlogged=false]`);
+  }
+  assert.ok(conv.toBedrock('minecraft:iron_trapdoor[facing=north,half=bottom,open=false,powered=false,waterlogged=false]').ok);
+  assert.ok(conv.toBedrock('minecraft:waxed_copper_trapdoor[facing=north,half=bottom,open=false,powered=false,waterlogged=false]').ok);
+  // フェンスゲート: 閉じたゲートで確認。歩いた方向（= Java の facing）の逆が、統合版の値
+  const gates = { west: 'east', north: 'south', east: 'west', south: 'north' };
+  for (const [w, saved] of Object.entries(gates)) {
+    const r = props(`minecraft:oak_fence_gate[facing=${w},in_wall=false,open=false,powered=false]`);
+    assert.strictEqual(r[CD], saved, `ゲート ${w}`);
+    assert.strictEqual(r.in_wall_bit, false);
+    assert.strictEqual(r.open_bit, false);
+    assert.strictEqual(conv.toJava(conv.toBedrock(`minecraft:oak_fence_gate[facing=${w},in_wall=true,open=true,powered=false]`).state, false).state,
+      `minecraft:oak_fence_gate[facing=${w},in_wall=true,open=true]`);
+  }
+});
+
 test('チャンク: 統合版のドアの下半分に、真上の上半分のちょうつがいを写す', () => {
   const { fixDoorHinges } = require('../src/convert/chunks');
   const door = (hinge, upper) => `minecraft:wooden_door[door_hinge_bit=${hinge},minecraft:cardinal_direction="north",open_bit=false,upper_block_bit=${upper}]@1`;
@@ -163,6 +194,7 @@ function normalize(state) {
   const p = parseJava(state);
   if (p.name.endsWith('_stairs')) delete p.props.shape;
   if (p.name.endsWith('_leaves')) delete p.props.distance;
+  if (p.name.endsWith('_trapdoor') || p.name.endsWith('_fence_gate')) delete p.props.powered; // 統合版に powered は無い
   if (p.name.endsWith('_door')) { // 統合版のドアに powered は無い。ちょうつがいは上半分だけが持つ（下半分は、チャンクの変換で上半分から写す）
     delete p.props.powered;
     if (p.props.half === 'lower') delete p.props.hinge;
@@ -282,7 +314,7 @@ test('フォルダ変換: 変換できないブロックは、既定では何も
   const bbase = path.join(root, 'bbase');
   const bout = path.join(root, 'bout');
   const orig = makeJavaText(jdir);
-  orig.sections.find((s) => s.y === 0).blocks.palette[1] = 'minecraft:oak_trapdoor[facing=north,half=bottom,open=false,powered=false,waterlogged=false]';
+  orig.sections.find((s) => s.y === 0).blocks.palette[1] = 'minecraft:note_block[instrument=harp,note=0,powered=false]';
   fs.writeFileSync(path.join(jdir, 'dimensions/minecraft/overworld/chunks/r.0.0/c.0.0.json'), JSON.stringify(orig));
   makeBedrockBase(bbase);
 

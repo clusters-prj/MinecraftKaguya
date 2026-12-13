@@ -23,12 +23,16 @@ const CARDINAL = new Set(['north', 'south', 'east', 'west']);
 //   ドア: 統合版の cardinal_direction = Java の facing を時計回りに 90 度回した方角
 //   金床: 統合版の cardinal_direction = Java の facing の逆の方角
 //   棚  : 統合版の cardinal_direction = Java の facing と同じ方角
+//   フェンスゲート: 統合版の cardinal_direction = Java の facing の逆の方角（閉じたゲートで確認。開けると向きが変わるので、開いたものは使わない）
+//   トラップドア: 統合版は数値の direction（0=東, 1=西, 2=南, 3=北。階段の weirdo_direction と同じ表）に Java の facing を入れる
 // 確認のしかた: 統合版のフラットワールドで、原点から東西南北に伸ばした4本の腕を、外向きに歩きながら、進む方向を向いて置いた
 //   （ドアは二重ドアを閉じた状態と開いた状態で）。Java の置き方は、ドアが「プレイヤーの向き」、金床が「プレイヤーの向きを時計回りに 90 度」、
 //   棚が「プレイヤーの向きの逆（正面がプレイヤーを向く）」。
 const CW = { north: 'east', east: 'south', south: 'west', west: 'north' };
 const CCW = Object.fromEntries(Object.entries(CW).map(([k, v]) => [v, k]));
 const OPPOSITE = { north: 'south', south: 'north', east: 'west', west: 'east' };
+const TRAPDOOR_DIR = { east: 0, west: 1, south: 2, north: 3 }; // 統合版 trapdoor の direction（Java の facing →）
+const TRAPDOOR_DIR_INV = Object.fromEntries(Object.entries(TRAPDOOR_DIR).map(([k, v]) => [v, k]));
 const ANVILS = new Set(['minecraft:anvil', 'minecraft:chipped_anvil', 'minecraft:damaged_anvil']);
 const WALL_TO_B = { none: 'none', low: 'short', tall: 'tall' };
 const WALL_TO_J = { none: 'none', short: 'low', tall: 'tall' };
@@ -76,6 +80,20 @@ const GROUPS = [
       ? { facing: q['minecraft:cardinal_direction'], powered: 'false', side_chain: 'unconnected' }
       : { facing: undefined }), // 規則の範囲外（Java へは変換不能）
     ok: (p) => p.facing in OPPOSITE && p.powered === 'false' && p.side_chain === 'unconnected',
+  },
+  { // フェンスゲート（in_wall・open は、下の真偽値の系統で変換する。Java の powered は統合版に無い）
+    only: (n) => n.endsWith('_fence_gate'),
+    j: ['facing'], b: ['minecraft:cardinal_direction'],
+    toB: (p) => ({ 'minecraft:cardinal_direction': OPPOSITE[p.facing] }),
+    toJ: (q) => ({ facing: OPPOSITE[q['minecraft:cardinal_direction']] }),
+    ok: (p) => p.facing in OPPOSITE,
+  },
+  { // トラップドア（銅・鉄のものも同じプロパティ）。Java の half（bottom/top）は upside_down_bit
+    only: (n) => n.endsWith('_trapdoor'),
+    j: ['facing', 'half'], b: ['direction', 'upside_down_bit'],
+    toB: (p) => ({ direction: TRAPDOOR_DIR[p.facing], upside_down_bit: p.half === 'top' }),
+    toJ: (q) => ({ facing: TRAPDOOR_DIR_INV[q.direction], half: q.upside_down_bit ? 'top' : 'bottom' }),
+    ok: (p) => p.facing in TRAPDOOR_DIR && (p.half === 'bottom' || p.half === 'top'),
   },
   { // 6方向（ピストン・ホッパー・樽など）
     j: ['facing'], b: ['facing_direction'],
@@ -160,7 +178,7 @@ const GROUPS = [
 const IGNORABLE = [
   [(n) => n.endsWith('_leaves'), ['distance']],
   [(n) => ['minecraft:grass_block', 'minecraft:podzol', 'minecraft:mycelium'].includes(n), ['snowy']],
-  [(n) => n.endsWith('_door'), ['powered']], // 統合版のドアには powered が無い（開閉は open_bit）
+  [(n) => n.endsWith('_door') || n.endsWith('_trapdoor') || n.endsWith('_fence_gate'), ['powered']], // 統合版のドア・トラップドア・ゲートには powered が無い（開閉は open_bit）
 ];
 
 /** 統合版で、別のブロックになる「点灯」版（Java は lit プロパティ） */
