@@ -19,6 +19,17 @@ const FD_INV = Object.fromEntries(Object.entries(FD).map(([k, v]) => [v, k]));
 const STAIR_DIR = { east: 0, west: 1, south: 2, north: 3 }; // 統合版 weirdo_direction
 const STAIR_DIR_INV = Object.fromEntries(Object.entries(STAIR_DIR).map(([k, v]) => [v, k]));
 const CARDINAL = new Set(['north', 'south', 'east', 'west']);
+// 4方向の回転。実機（統合版 1.26.62）のデータで確認した対応:
+//   ドア: 統合版の cardinal_direction = Java の facing を時計回りに 90 度回した方角
+//   金床: 統合版の cardinal_direction = Java の facing の逆の方角
+//   棚  : 統合版の cardinal_direction = Java の facing と同じ方角
+// 確認のしかた: 統合版のフラットワールドで、原点から東西南北に伸ばした4本の腕を、外向きに歩きながら、進む方向を向いて置いた
+//   （ドアは二重ドアを閉じた状態と開いた状態で）。Java の置き方は、ドアが「プレイヤーの向き」、金床が「プレイヤーの向きを時計回りに 90 度」、
+//   棚が「プレイヤーの向きの逆（正面がプレイヤーを向く）」。
+const CW = { north: 'east', east: 'south', south: 'west', west: 'north' };
+const CCW = Object.fromEntries(Object.entries(CW).map(([k, v]) => [v, k]));
+const OPPOSITE = { north: 'south', south: 'north', east: 'west', west: 'east' };
+const ANVILS = new Set(['minecraft:anvil', 'minecraft:chipped_anvil', 'minecraft:damaged_anvil']);
 const WALL_TO_B = { none: 'none', low: 'short', tall: 'tall' };
 const WALL_TO_J = { none: 'none', short: 'low', tall: 'tall' };
 const jbool = (b) => (b ? 'true' : 'false');
@@ -42,6 +53,29 @@ const GROUPS = [
     toB: (p) => ({ weirdo_direction: STAIR_DIR[p.facing], upside_down_bit: p.half === 'top', 'minecraft:corner': 'none' }),
     toJ: (q) => ({ facing: STAIR_DIR_INV[q.weirdo_direction], half: q.upside_down_bit ? 'top' : 'bottom', shape: 'straight' }),
     ok: (p) => p.facing in STAIR_DIR,
+  },
+  { // ドア。ちょうつがい（door_hinge_bit）は上半分だけが持つ（下半分は常に false）。Java の powered は統合版に無い（IGNORABLE）
+    only: (n) => n.endsWith('_door'),
+    j: ['facing', 'half', 'hinge'], b: ['minecraft:cardinal_direction', 'upper_block_bit', 'door_hinge_bit'],
+    toB: (p) => ({ 'minecraft:cardinal_direction': CW[p.facing], upper_block_bit: p.half === 'upper', door_hinge_bit: p.half === 'upper' && p.hinge === 'right' }),
+    toJ: (q) => ({ facing: CCW[q['minecraft:cardinal_direction']], half: q.upper_block_bit ? 'upper' : 'lower', hinge: q.door_hinge_bit ? 'right' : 'left' }),
+    ok: (p) => p.facing in CW && (p.half === 'upper' || p.half === 'lower') && (p.hinge === 'left' || p.hinge === 'right'),
+  },
+  { // 金床（欠けた・壊れた金床も、統合版では別のブロック名で、プロパティは向きだけ）
+    only: (n) => ANVILS.has(n),
+    j: ['facing'], b: ['minecraft:cardinal_direction'],
+    toB: (p) => ({ 'minecraft:cardinal_direction': OPPOSITE[p.facing] }),
+    toJ: (q) => ({ facing: OPPOSITE[q['minecraft:cardinal_direction']] }),
+    ok: (p) => p.facing in OPPOSITE,
+  },
+  { // 棚（shelf）。つながっていない棚（side_chain=unconnected）だけ。つながる棚の powered_shelf_type の値の意味は、未確認
+    only: (n) => n.endsWith('_shelf'),
+    j: ['facing', 'powered', 'side_chain'], b: ['minecraft:cardinal_direction', 'powered_bit', 'powered_shelf_type'],
+    toB: (p) => ({ 'minecraft:cardinal_direction': p.facing, powered_bit: false, powered_shelf_type: 0 }),
+    toJ: (q) => (q.powered_bit === false && q.powered_shelf_type === 0
+      ? { facing: q['minecraft:cardinal_direction'], powered: 'false', side_chain: 'unconnected' }
+      : { facing: undefined }), // 規則の範囲外（Java へは変換不能）
+    ok: (p) => p.facing in OPPOSITE && p.powered === 'false' && p.side_chain === 'unconnected',
   },
   { // 6方向（ピストン・ホッパー・樽など）
     j: ['facing'], b: ['facing_direction'],
@@ -126,6 +160,7 @@ const GROUPS = [
 const IGNORABLE = [
   [(n) => n.endsWith('_leaves'), ['distance']],
   [(n) => ['minecraft:grass_block', 'minecraft:podzol', 'minecraft:mycelium'].includes(n), ['snowy']],
+  [(n) => n.endsWith('_door'), ['powered']], // 統合版のドアには powered が無い（開閉は open_bit）
 ];
 
 /** 統合版で、別のブロックになる「点灯」版（Java は lit プロパティ） */
@@ -184,6 +219,7 @@ function createConverter(opts = {}) {
 
       for (const g of GROUPS) {
         if (g.optIn === 'cardinal' && !opts.assumeCardinal) continue;
+        if (g.only && !g.only(name)) continue;
         if (!g.j.every((k) => k in left) || !g.b.every((k) => k in state)) continue;
         if (g.ok && !g.ok(left)) continue;
         Object.assign(state, g.toB(left));
@@ -229,6 +265,7 @@ function createConverter(opts = {}) {
       // 統合版側で、このブロックが持つプロパティ（既定の状態）に対して系統を当てる
       for (const g of GROUPS) {
         if (g.optIn === 'cardinal' && !opts.assumeCardinal) continue;
+        if (g.only && !g.only(jname)) continue;
         if (!g.b.every((k) => k in q)) continue;
         const out = g.toJ(q);
         if (Object.values(out).some((v) => v === undefined || v === 'undefined')) continue; // 値の対応が無い（規則の範囲外）

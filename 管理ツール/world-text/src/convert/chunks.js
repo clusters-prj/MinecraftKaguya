@@ -24,6 +24,36 @@ function decodeStorage(st, what) {
   return { names, indices };
 }
 
+// ---- ドアのちょうつがい
+// 統合版のドアは、ちょうつがい（door_hinge_bit）を上半分だけが持ち、下半分は常に false。Java は両方の半分が同じ値を持つ。
+// そのため、統合版 → Java では、真上の上半分のちょうつがいを、下半分にも写す。
+const DOOR_LOWER = /^minecraft:[a-z_]*door\[(?=[^\]]*door_hinge_bit=false)(?=[^\]]*upper_block_bit=false)/;
+const DOOR_UPPER_RIGHT = /^minecraft:[a-z_]*door\[(?=[^\]]*door_hinge_bit=true)(?=[^\]]*upper_block_bit=true)/;
+
+/** secs: Map(y → { names, indices })（indices は y*256+z*16+x）。下半分のドアで、真上が「右ちょうつがいの上半分」のものを、door_hinge_bit=true に書き換える */
+function fixDoorHinges(secs) {
+  for (const [y, sec] of secs) {
+    if (!sec.names.some((n) => DOOR_LOWER.test(n))) continue;
+    const variant = new Map(); // 元の palette 番号 → 書き換えた palette 番号
+    const above = secs.get(y + 1);
+    for (let i = 0; i < 4096; i++) {
+      const p = sec.indices[i];
+      if (!DOOR_LOWER.test(sec.names[p])) continue;
+      let up;
+      if (i < 3840) up = sec.names[sec.indices[i + 256]];
+      else if (above) up = above.names[above.indices[i - 3840]];
+      if (up === undefined || !DOOR_UPPER_RIGHT.test(up)) continue;
+      let q = variant.get(p);
+      if (q === undefined) {
+        q = sec.names.length;
+        sec.names.push(sec.names[p].replace('door_hinge_bit=false', 'door_hinge_bit=true'));
+        variant.set(p, q);
+      }
+      sec.indices[i] = q;
+    }
+  }
+}
+
 function encodeStorage(names, indices) {
   const c = canonicalize(names, indices);
   const t = { palette: paletteToObject(c.palette) };
@@ -176,10 +206,13 @@ function bedrockChunkToJava(text, ctx) {
 
   const secYs = new Set(bySection.keys());
   for (let y = lo; y <= hi; y++) secYs.add(y);
+  const decoded = new Map(); // y → 1枚目のストレージ（ドアのちょうつがいを直してから使う）
+  for (const [y, sec] of bySection) decoded.set(y, decodeStorage(sec.storages[0], `セクション${y}.storages[0]`));
+  fixDoorHinges(decoded);
   const sections = [];
   for (const y of [...secYs].sort((a, b) => a - b)) {
     const sec = bySection.get(y);
-    const sec0 = sec ? decodeStorage(sec.storages[0], `セクション${y}.storages[0]`) : { names: ['minecraft:air'], indices: new Uint16Array(4096) };
+    const sec0 = sec ? decoded.get(y) : { names: ['minecraft:air'], indices: new Uint16Array(4096) };
     const sec1 = sec && sec.storages[1] ? decodeStorage(sec.storages[1], `セクション${y}.storages[1]`) : null;
     const water1 = sec1 ? sec1.names.map(isBedrockWater) : [];
     const combo = new Map(); // `${i0}|${w}` → Java の palette 番号
@@ -249,4 +282,4 @@ function createBiomes(table) {
   };
 }
 
-module.exports = { javaChunkToBedrock, bedrockChunkToJava, createBiomes, Report, decodeStorage, encodeStorage };
+module.exports = { javaChunkToBedrock, bedrockChunkToJava, fixDoorHinges, createBiomes, Report, decodeStorage, encodeStorage };
